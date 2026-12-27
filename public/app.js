@@ -16,7 +16,7 @@ let openGame = ''; // the game whose page is open
 let savingStars = false; // whether a rating is on its way
 let openTags = []; // the types picked for it so far
 let addOpenTag = null; // adds a type that's still in the box
-let openOwners = { before: [], chosen: [] }; // its owners, and the people picked so far
+let openOwners = { before: [], chosen: [], sent: [] }; // its owners, the people picked so far, and changes that may or may not have been saved
 let addOpenOwner = null; // adds an owner who's still in the box
 let newLook = null; // the color and shape they're choosing
 let wontSay = false; // they closed the question about who they are
@@ -1360,7 +1360,7 @@ function editOwners() {
   const before = ownersOf(group, openGame);
   const names = new Map();
   for (const name of [...before, ...regulars(), ...(group.owners ?? []).map(owner => owner.name)]) if (!names.has(same(name))) names.set(same(name), name);
-  openOwners = { before, chosen: [...before] };
+  openOwners = { before, chosen: [...before], sent: [] };
   addOpenOwner = fillPicker($('#owner-picker'), openOwners.chosen, [...names.values()], 40);
   release($('#owner-save'));
   $('#owner-title').textContent = `Who owns ${openGame}?`;
@@ -1372,8 +1372,9 @@ async function saveOwners() {
   addOpenOwner();
   const game = openGame;
   const owners = openOwners;
-  const add = owners.chosen.filter(name => !owners.before.includes(name));
-  const remove = owners.before.filter(name => !owners.chosen.includes(name));
+  const add = owners.chosen.filter(name => !owners.before.includes(name) || owners.sent.includes(name));
+  const remove = [...new Set([...owners.before, ...owners.sent])].filter(name => !owners.chosen.includes(name));
+  owners.sent = [...add, ...remove]; // If the reply gets lost, the next try has to say these again, or take them back.
   if (add.length || remove.length) await saveToGroup('owners', 'PUT', { game, add, remove });
   if (openOwners === owners && $('#games').open && !$('#owner-form').hidden) showGame(game);
 }
@@ -1674,7 +1675,9 @@ async function savePlayer() {
   const { name } = openPlayer;
   if (!to) throw new Error('Enter a name.');
   if (to === name) return showPlayer(name);
-  const taken = same(to) !== same(name) && standings(group.plays).find(player => same(player.name) === same(to));
+  // Someone who only owns games is a person too.
+  const people = [...standings(group.plays), ...(group.owners ?? [])];
+  const taken = same(to) !== same(name) && people.find(person => same(person.name) === same(to));
   if (taken) return askToMerge(taken.name);
   await renamePlayer(name, to, false);
 }

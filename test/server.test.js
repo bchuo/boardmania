@@ -301,6 +301,8 @@ test('a game can have several owners, who keep it through a new name', async () 
   assert.deepEqual(saved.data, (await request(group)).data);
   assert.deepEqual(await owners(), ['azul: Lee', 'azul: Sam']);
   assert.equal(saved.data.games[0].listed, 'Azul'); // So it stays when its last play is removed.
+  assert.equal((await set('Root', ['Alex'])).status, 404); // It isn't on the list.
+  await request(`${group}/add-game`, 'POST', { game: 'Root' });
   await set('Root', ['Alex']);
   await set('Azul', ['Alex'], ['LEE']);
   assert.deepEqual(await owners(), ['azul: Alex', 'azul: Sam', 'root: Alex']);
@@ -321,6 +323,17 @@ test('a game can have several owners, who keep it through a new name', async () 
   await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Wingspan', misspelled: true });
   assert.deepEqual((await owners()).at(-1), 'wingspan: Kim');
   assert.equal((await owners()).length, 4);
+
+  // Also when it's only there because it was played.
+  await request(`${group}/remove-game`, 'POST', { game: 'Wingspan' });
+  await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Wingspam', misspelled: true });
+  assert.deepEqual((await owners()).at(-1), 'wingspam: Kim');
+  // Kim never played, but is someone else until they say otherwise.
+  assert.equal((await rename('Samuel', 'Kim')).status, 409);
+  assert.equal((await rename('Samuel', 'Kim', true)).status, 200);
+  assert.deepEqual(await owners(), ['azul: Alexandra', 'azul: Kim', 'root: Alexandra', 'wingspam: Kim']);
+  await request(`${group}/remove-game`, 'POST', { game: 'Root' }); // Nobody played it, so its owners go too.
+  assert.deepEqual(await owners(), ['azul: Alexandra', 'azul: Kim', 'wingspam: Kim']);
 
   assert.equal((await set('Azul')).status, 200);
   for (const bad of [{}, { game: 'Azul', add: 'Sam' }, { game: 'Azul', remove: 7 }, { game: 'Azul', add: Array(21).fill('Sam') }]) {

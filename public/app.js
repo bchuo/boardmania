@@ -1169,7 +1169,7 @@ function renderGames() {
       mark.setAttribute('role', 'img');
       mark.setAttribute('aria-label', `Champion: ${list(champions)}.`);
     }
-    button.append(mark, words, element('span', '', plays ? count(plays, 'play') : 'Not played yet'));
+    button.append(mark, words, element('span', '', plays ? count(plays, 'play') : 'Unplayed'));
     button.addEventListener('click', () => showGame(name));
     item.append(button);
     return item;

@@ -334,7 +334,7 @@ function render() {
   if ($('#rivals').open) { // Someone may have a new name, or be gone.
     const inGrid = $('#rival-grid').contains(document.activeElement);
     showRivals();
-    if (inGrid) $('#duel-0').focus({ preventScroll: true }); // The square they were on was redrawn.
+    if (inGrid) $('#rivals-title').focus({ preventScroll: true }); // The square they were on was redrawn.
   }
 }
 
@@ -770,7 +770,7 @@ function renderOrder() {
 function startOrder() {
   Object.assign(draft, { ordering: true, byScores: true });
   renderOrder();
-  $('#order-rows select').focus();
+  $('#order legend').focus(); // Not a picker: iPhones open one that gets the focus.
 }
 
 // One score per player, or null for those without one.
@@ -1409,7 +1409,7 @@ function renderRivals() {
         $('#duel-1').value = column;
         renderRivals();
         $('#rivals').scrollTop = 0;
-        $('#duel-0').focus();
+        $('#rivals-title').focus(); // Not a picker: iPhones open one that gets the focus.
       });
       cell.append(button);
       return cell;

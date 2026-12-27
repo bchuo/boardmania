@@ -198,9 +198,11 @@ dialog::backdrop { background: #2b1740b3; }
 .log footer .button { background: var(--table); box-shadow: 0 5px 0 #c79400; color: var(--ink); }
 .log .error { margin-bottom: 12px; padding: 10px 14px; border-radius: 12px; background: #fff; }
 
-.card { width: min(430px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 26px 22px 22px; border-radius: 26px; background: var(--paper); }
+.card { scroll-padding-top: 74px; width: min(430px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 26px 22px 22px; border-radius: 26px; background: var(--paper); }
 .card h2 { padding-right: 46px; font-size: 32px; } /* Room for the X. */
-.close { position: sticky; z-index: 2; top: -12px; display: block; margin: -12px -8px -32px auto; background: var(--lilac); }
+.corner { position: sticky; z-index: 2; top: -26px; display: flex; justify-content: flex-end; height: 66px; margin: -26px -22px -40px; padding: 14px 14px 0; pointer-events: none; }
+.scrolled .corner { background: var(--paper); pointer-events: auto; } /* So nothing sits right behind the X. */
+.close { background: var(--lilac); pointer-events: auto; }
 .close svg { stroke: var(--ink); }
 .card > p, .card h2 + p { margin-top: 8px; }
 .card input { margin-top: 16px; background: #f3eeff; }

@@ -112,10 +112,15 @@ async function request(url, method = 'GET', body) {
   return data;
 }
 
+// Once a dialog's title has scrolled away, its X gets a strip behind it.
+document.addEventListener('scroll', ({ target }) => {
+  if (target.matches?.('dialog')) target.classList.toggle('scrolled', target.scrollTop > 30);
+}, true);
+
 // Dialogs with several screens show one at a time. Opens the dialog if it isn't yet.
 function showPart(part, heading) {
   const dialog = $(part).closest('dialog');
-  for (const node of dialog.children) if (node !== $('#toast') && !node.matches('.close')) node.hidden = node !== $(part);
+  for (const node of dialog.children) if (node !== $('#toast') && !node.matches('.corner')) node.hidden = node !== $(part);
   dialog.setAttribute('aria-labelledby', heading.slice(1));
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;

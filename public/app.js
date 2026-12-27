@@ -115,7 +115,7 @@ async function request(url, method = 'GET', body) {
 // Dialogs with several screens show one at a time. Opens the dialog if it isn't yet.
 function showPart(part, heading) {
   const dialog = $(part).closest('dialog');
-  for (const node of dialog.children) if (node !== $('#toast')) node.hidden = node !== $(part);
+  for (const node of dialog.children) if (node !== $('#toast') && !node.matches('.close')) node.hidden = node !== $(part);
   dialog.setAttribute('aria-labelledby', heading.slice(1));
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
@@ -1073,6 +1073,7 @@ function showPlay(play) {
   release($('#play-remove-yes'));
   release($('#play-edit'));
   $('#play').showModal();
+  $('#play-title').focus();
 }
 
 async function editPlay() {
@@ -1634,7 +1635,9 @@ function showRivals() {
     });
     renderRivals();
   }
-  if (!$('#rivals').open) $('#rivals').showModal();
+  if ($('#rivals').open) return;
+  $('#rivals').showModal();
+  $('#rivals-title').focus();
 }
 
 function renderRivals() {
@@ -1709,6 +1712,7 @@ function openRecap() {
   for (const [here, there] of RECAP_PERIOD) $(here).value = $(there).value;
   renderRecap();
   $('#recap').showModal();
+  $('#recap-title').focus();
 }
 
 const RECAP_PERIOD = [['#recap-period', '#period'], ['#recap-from', '#period-from'], ['#recap-to', '#period-to']];
@@ -2011,7 +2015,6 @@ $('#tag-form').addEventListener('submit', event => {
 
 $('#open-players').addEventListener('click', showPlayers);
 $('#players-close').addEventListener('click', () => $('#players').close());
-$('#player-close').addEventListener('click', () => $('#players').close());
 $('#players').addEventListener('close', () => {
   // A new name redraws the race, so the button that opened this may be gone. Then go to the new one.
   const at = document.activeElement;

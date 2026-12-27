@@ -199,7 +199,9 @@ dialog::backdrop { background: #2b1740b3; }
 .log .error { margin-bottom: 12px; padding: 10px 14px; border-radius: 12px; background: #fff; }
 
 .card { width: min(430px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 26px 22px 22px; border-radius: 26px; background: var(--paper); }
-.card h2 { font-size: 32px; }
+.card h2 { padding-right: 46px; font-size: 32px; } /* Room for the X. */
+.close { position: sticky; z-index: 2; top: -12px; display: block; margin: -12px -8px -32px auto; background: var(--lilac); }
+.close svg { stroke: var(--ink); }
 .card > p, .card h2 + p { margin-top: 8px; }
 .card input { margin-top: 16px; background: #f3eeff; }
 .play-players { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
@@ -226,6 +228,7 @@ dialog::backdrop { background: #2b1740b3; }
 .picked { text-align: center; }
 .picked .die { width: 84px; height: 91px; }
 .picked p { margin-top: 12px; }
+.card .picked h2, #me h2 { padding-right: 0; }
 .picked h2 { margin-top: 4px; font-size: 38px; animation: land .3s .65s both; }
 .rolling { animation: roll .7s cubic-bezier(.2, .7, .3, 1); }
 @keyframes roll { from { transform: translate(-110px, -30px) rotate(-540deg); } 60% { transform: translate(10px, 0) rotate(20deg); } }
@@ -243,7 +246,8 @@ dialog::backdrop { background: #2b1740b3; }
 .kinds span { display: grid; place-items: center; min-height: 44px; border-radius: 12px; }
 .kinds :checked + span { background: var(--violet); color: #fff; }
 .kinds :focus-visible + span { outline: 3px solid var(--ink); outline-offset: 2px; }
-.player-head { display: flex; align-items: center; gap: 16px; }
+.player-head { display: flex; align-items: center; gap: 16px; padding-right: 46px; }
+.card .player-head h2 { padding-right: 0; }
 #player-piece { flex: none; }
 .player-head .piece { width: 52px; height: 91px; margin-top: -14px; }
 .player-head button { flex: none; padding: 0; border: 0; border-radius: 12px; background: none; }

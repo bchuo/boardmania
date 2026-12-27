@@ -128,6 +128,23 @@ function showPart(part, heading) {
   $(heading).focus();
 }
 
+// The keyboard covers the bottom of the screen without telling the page, so logging a game moves up out of its way.
+function fitKeyboard() {
+  const { height, offsetTop, scale } = visualViewport;
+  const log = $('#log');
+  const typing = log.open && Math.abs(scale - 1) < .01 && document.documentElement.clientHeight - height > 120;
+  log.style.setProperty('--seen-top', `${offsetTop}px`);
+  log.style.setProperty('--seen-height', `${height}px`);
+  if (log.classList.contains('typing') === typing) return;
+  log.classList.toggle('typing', typing);
+  if (typing) showTyping();
+}
+
+// Keeps the box they're typing in above the button.
+function showTyping() {
+  if ($('#log').matches('.typing') && document.activeElement.matches('#log input, #log textarea')) document.activeElement.scrollIntoView({ block: 'nearest' });
+}
+
 // Runs an action once at a time, so a double tap can't log a game twice.
 async function busy(button, action, onError) {
   if (button.disabled) return;
@@ -797,7 +814,7 @@ function goToStep(step) {
 }
 
 function tile(name, marker, checked, onChange) {
-  const label = element('label', 'tile');
+  const label = element('label', name.split(/\s/).some(word => word.length > 9) ? 'tile long' : 'tile');
   const input = element('input');
   input.type = 'checkbox';
   input.checked = checked;
@@ -1087,7 +1104,7 @@ function showPlay(play) {
   release($('#play-remove-yes'));
   release($('#play-edit'));
   $('#play').showModal();
-  $('#play-title').focus();
+  $('#play-heading').focus();
 }
 
 async function editPlay() {
@@ -1999,6 +2016,9 @@ $('#open-order').addEventListener('click', startOrder);
 $('#open-scores').addEventListener('click', () => { showScores(true); $('#score-rows input').focus(); });
 $('#open-note').addEventListener('click', () => { showNote(true); $('#note').focus(); });
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
+visualViewport.addEventListener('resize', fitKeyboard);
+visualViewport.addEventListener('scroll', fitKeyboard);
+$('#log').addEventListener('focusin', showTyping);
 $('#log-close').addEventListener('click', () => $('#log').close());
 // After a save that seemed to fail, show whether the game made it before they log it again.
 $('#log').addEventListener('close', () => { if (draft.unsure) catchUp(); });

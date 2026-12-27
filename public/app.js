@@ -1314,10 +1314,10 @@ function showPlayer(name) {
   renderPlayerWords(player);
   renderWeb(player.name);
   const theirs = group.plays.filter(play => play.players.some(other => same(other) === same(player.name)));
-  const games = gamesPlayed(theirs).filter(({ name: game }) => resultsIn(group.plays, player.name, game).length);
-  $('#progress').hidden = !games.length;
-  $('#progress-game').replaceChildren(...games.map(({ name: game }) => choice(game)));
-  if (games.length) renderProgress();
+  const games = gamesPlayed(theirs).map(({ name: game }) => game);
+  $('#progress-game').replaceChildren(...games.map(choice));
+  $('#progress-game').value = games.find(game => resultsIn(group.plays, player.name, game).length) || games[0]; // Opens on a game with a line to show.
+  renderProgress();
   showPart('#player-page', '#player-name-title');
 }
 
@@ -1339,7 +1339,7 @@ function refreshPlayer() {
   if (!player) return;
   renderPlayerWords(player);
   renderWeb(player.name);
-  if (!$('#progress').hidden) renderProgress();
+  renderProgress();
 }
 
 const WEB_SPOKES = 8;
@@ -1436,7 +1436,14 @@ function renderProgress() {
   const { name } = openPlayer;
   const game = $('#progress-game').value;
   const results = resultsIn(group.plays, name, game);
-  if (!results.length) return showPlayer(name); // A friend removed the game or renamed them since the menu was made.
+  if (!results.length) {
+    const played = group.plays.some(play => same(play.game) === same(game) && play.players.some(player => same(player) === same(name)));
+    if (!played) return showPlayer(name); // A friend removed the game or renamed them since the menu was made.
+    $('#progress-by').hidden = true;
+    $('#progress-chart').replaceChildren();
+    $('#progress-note').textContent = `Nothing to draw for ${game} yet. Add scores, or who came 2nd and 3rd, when you log it.`;
+    return;
+  }
   const kinds = ['place', 'score'].filter(kind => results.some(result => result[kind] !== null));
   const by = $('#progress-by');
   by.hidden = kinds.length < 2;

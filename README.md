@@ -30,7 +30,14 @@ There are no accounts. A group has two links: **anyone with the play-along link 
 
 ## Put it online
 
-The live app runs on Lyndon's Cloudflare account. Merging doesn't update it. To do that, sign in to that account once with `npx wrangler login`, then run this from an up-to-date `main`:
+The live app runs on Lyndon's Cloudflare account. Every merge to `main` runs the tests and then puts the new version online, through `.github/workflows/deploy.yml`. If a test fails, the live app stays as it was.
+
+That needs two secrets in this repository, under **Settings > Secrets and variables > Actions**:
+
+- `CLOUDFLARE_API_TOKEN`: a Cloudflare API token for that account only, with the **Workers Scripts: Edit** and **D1: Edit** permissions.
+- `CLOUDFLARE_ACCOUNT_ID`: the account's ID.
+
+To put a version online by hand, sign in to that account once with `npx wrangler login`, then run this from an up-to-date `main`:
 
 ```sh
 npm run deploy

@@ -88,8 +88,8 @@ label { display: block; font-weight: 800; }
 .race-side { padding: 14px 20px 34px; }
 .race-side > * { max-width: 560px; margin-left: auto; margin-right: auto; }
 .race-side > .link { display: block; width: 100%; text-align: left; }
-.more { display: flex; flex-wrap: wrap; gap: 0 22px; margin-top: 4px; }
-.more .link { padding: 0; }
+.more { display: flex; flex-wrap: wrap; gap: 0 clamp(10px, 3.4vw, 22px); margin-top: 8px; }
+.more .link { padding: 0; font-size: 16px; }
 .race-side header { display: flex; align-items: center; justify-content: space-between; }
 .logo { display: grid; place-items: center; width: 44px; height: 44px; margin-left: -4px; border-radius: 12px; }
 .logo img { border-radius: 9px; box-shadow: 0 0 0 2px #fff; }
@@ -101,6 +101,10 @@ label { display: block; font-weight: 800; }
 .race-head select { width: auto; min-height: 44px; padding: 0 34px 0 14px; appearance: none; border-radius: 13px; background: #ffe58a url("chevron.svg") no-repeat right 12px center / 14px; font-weight: 800; }
 .custom-period { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .custom-period input { margin-top: 4px; padding: 0 10px; }
+@media (max-width: 389px) {
+  .more { gap: 0 10px; }
+  .more .link { font-size: 15px; } /* Keeps all five on one line. */
+}
 @media (max-width: 359px) { .custom-period { grid-template-columns: 1fr; } }
 .race { display: grid; gap: 12px; margin-top: 16px; }
 .lane button { display: block; width: 100%; padding: 0; border: 0; border-radius: 12px; background: none; text-align: left; }

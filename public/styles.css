@@ -200,7 +200,7 @@ dialog::backdrop { background: #2b1740b3; }
 
 .card { scroll-padding-top: 74px; width: min(430px, calc(100% - 32px)); max-height: calc(100% - 32px); padding: 26px 22px 22px; border-radius: 26px; background: var(--paper); }
 .card h2 { padding-right: 46px; font-size: 32px; } /* Room for the X. */
-.corner { position: sticky; z-index: 2; top: -26px; display: flex; justify-content: flex-end; height: 66px; margin: -26px -22px -40px; padding: 14px 14px 0; pointer-events: none; }
+.corner { position: sticky; z-index: 2; top: -26px; display: flex; justify-content: flex-end; height: 66px; margin: -26px -22px -40px; padding: 14px 14px 0; background: #fff0; pointer-events: none; transition: background .15s; }
 .scrolled .corner { background: var(--paper); pointer-events: auto; } /* So nothing sits right behind the X. */
 .close { background: var(--lilac); pointer-events: auto; }
 .close svg { stroke: var(--ink); }

@@ -114,8 +114,9 @@ async function request(url, method = 'GET', body) {
 
 // Once a dialog's title has scrolled away, its X gets a strip behind it.
 document.addEventListener('scroll', ({ target }) => {
-  if (target.matches?.('dialog')) target.classList.toggle('scrolled', target.scrollTop > 30);
+  if (target.matches?.('dialog')) target.classList.toggle('scrolled', target.scrollTop > 42);
 }, true);
+document.addEventListener('close', ({ target }) => target.classList.remove('scrolled'), true);
 
 // Dialogs with several screens show one at a time. Opens the dialog if it isn't yet.
 function showPart(part, heading) {

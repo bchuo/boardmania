@@ -107,7 +107,7 @@ async function findGroup(db, key) {
 async function readGroup(db, { id, name, canEdit, viewKey }) {
   const plays = await readPlays(db, id);
   const [games, pieces, ratings, changes] = await db.batch([
-    db.prepare('SELECT name_key, tags FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
+    db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
     db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
     db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
@@ -117,7 +117,8 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     canEdit,
     ...(canEdit ? { viewKey } : {}),
     plays,
-    games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags) })),
+    // `listed` is how a game that someone added to the list is written. The others are only here for their tags.
+    games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags), ...(row.name ? { listed: row.name } : {}) })),
     pieces: pieces.results,
     ratings: ratings.results,
     changes: changes.results,
@@ -176,7 +177,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -227,6 +228,21 @@ async function handle(request, db) {
     const game = text(body?.game, 80);
     if (!game) return send(400, { error: 'Enter a game.' });
     await saveTags(db, id, game, readTags(body.tags)).run();
+    return send(200, await readGroup(db, group));
+  }
+  // Puts a game on the list before anyone has played it. Adding it again changes nothing.
+  if (method === 'POST' && url.pathname.endsWith('/add-game')) {
+    const game = text((await readBody(request))?.game, 80);
+    if (!game) return send(400, { error: 'Enter the name of a game.' });
+    await db.prepare(`INSERT INTO games (group_id, name_key, tags, name) VALUES (?, ?, '[]', ?)
+      ON CONFLICT (group_id, name_key) DO UPDATE SET name = COALESCE(games.name, excluded.name)`).bind(id, game.toLowerCase(), game).run();
+    return send(200, await readGroup(db, group));
+  }
+  // Takes it off again. Its tags stay, and so does everything that was logged: a game that was played is always on the list.
+  if (method === 'POST' && url.pathname.endsWith('/remove-game')) {
+    const game = text((await readBody(request))?.game, 80);
+    if (!game) return send(400, { error: 'Enter the name of a game.' });
+    await db.prepare('UPDATE games SET name = NULL WHERE group_id = ? AND name_key = ?').bind(id, game.toLowerCase()).run();
     return send(200, await readGroup(db, group));
   }
   if (method === 'PUT' && url.pathname.endsWith('/piece')) {

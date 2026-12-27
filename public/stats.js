@@ -34,6 +34,14 @@ function gamesPlayed(plays) {
   return [...games.values()].sort((a, b) => b.plays - a.plays || a.name.localeCompare(b.name));
 }
 
+// Those, and then the games someone added that nobody has played yet. An older server doesn't send any.
+function gamesOf(group) {
+  const played = gamesPlayed(group.plays);
+  const known = new Set(played.map(({ name }) => same(name)));
+  const unplayed = group.games.filter(({ name, listed }) => listed && !known.has(name)).map(({ listed }) => ({ name: listed, plays: 0, last: '' }));
+  return [...played, ...unplayed.sort((a, b) => a.name.localeCompare(b.name))];
+}
+
 // A game's tags belong to the game, not to one time it was played.
 function tagsOf(group, game) {
   return group.games.find(entry => entry.name === same(game))?.tags || [];
@@ -43,10 +51,10 @@ function isTagged(group, game, tag) {
   return tagsOf(group, game).some(other => same(other) === same(tag));
 }
 
-// The tags on games that were played, most used first.
-function tagsInUse(group) {
+// The tags on these games, most used first. Without `games`, that's every game that was played.
+function tagsInUse(group, games = gamesPlayed(group.plays)) {
   const tags = new Map();
-  for (const { name } of gamesPlayed(group.plays)) {
+  for (const { name } of games) {
     for (const tag of tagsOf(group, name)) {
       const entry = tags.get(same(tag)) || { tag, games: 0 };
       entry.games++;
@@ -75,12 +83,12 @@ function typos(a, b) {
   return rows[a.length][b.length];
 }
 
-// Past games that could be what they're typing, best first. Forgives a typo or two in longer names.
-function matchingGames(plays, typed) {
+// The group's games that could be what they're typing, best first. Forgives a typo or two in longer names.
+function matchingGames(group, typed) {
   const wanted = plain(typed);
   if (!wanted) return [];
   const allowed = wanted.length < 4 ? 0 : wanted.length < 8 ? 1 : 2;
-  return gamesPlayed(plays).flatMap(({ name }) => {
+  return gamesOf(group).flatMap(({ name }) => {
     const known = plain(name);
     if (known.startsWith(wanted)) return [{ name, rank: 0 }];
     if (wanted.length > 1 && known.includes(wanted)) return [{ name, rank: 1 }];

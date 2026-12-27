@@ -251,6 +251,34 @@ test('tags belong to a game and can come with a new play or be changed later', a
   assert.deepEqual((await request(await newGroup())).data.games, []);
 });
 
+test('a game can be on the list before it is played, and come off again', async () => {
+  const group = await newGroup();
+  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
+  const add = game => request(`${group}/add-game`, 'POST', { game });
+  const remove = game => request(`${group}/remove-game`, 'POST', { game });
+  const added = await add(' Root ');
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.data, (await request(group)).data);
+  assert.deepEqual(added.data.games, [{ name: 'root', tags: [], listed: 'Root' }]);
+  assert.deepEqual((await add('ROOT')).data.games, added.data.games); // Once is enough.
+  await request(`${group}/tags`, 'PUT', { game: 'Root', tags: ['War'] });
+  assert.deepEqual((await request(group)).data.games, [{ name: 'root', tags: ['War'], listed: 'Root' }]);
+  assert.deepEqual((await remove('root')).data.games, [{ name: 'root', tags: ['War'] }]);
+  assert.deepEqual((await add('Root')).data.games, [{ name: 'root', tags: ['War'], listed: 'Root' }]);
+
+  // A game that was played keeps its tags and plays, whether it's added or taken off.
+  const { data: play } = await request(`${group}/plays`, 'POST', { ...azul, tags: ['Tiles'] });
+  assert.deepEqual((await add('azul')).data.games[0], { name: 'azul', tags: ['Tiles'], listed: 'azul' });
+  const { data: after } = await remove('Azul');
+  assert.deepEqual(after.games[0], { name: 'azul', tags: ['Tiles'] });
+  assert.deepEqual(after.plays, [play]);
+
+  for (const path of ['add-game', 'remove-game']) {
+    for (const bad of [{}, { game: ' ' }, { game: 7 }]) assert.equal((await request(`${group}/${path}`, 'POST', bad)).status, 400);
+  }
+  assert.deepEqual((await request(await newGroup())).data.games, []);
+});
+
 test('a play can have a finishing order, with the winners in 1st', async () => {
   const plays = `${await newGroup()}/plays`;
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };
@@ -402,6 +430,7 @@ test('a view-only link shows everything and changes nothing', async () => {
     ['/plays', 'POST', azul], [`/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan' }], [`/plays/${play.id}`, 'DELETE'],
     ['/tags', 'PUT', { game: 'Azul', tags: ['Tiles'] }], ['/piece', 'PUT', { name: 'Sam', color: 1, shape: 5 }],
     ['/rating', 'PUT', { name: 'Sam', game: 'Azul', stars: 5 }], ['/rename-player', 'POST', { from: 'Sam', to: 'Samuel' }], ['/new-link', 'POST', { key: 'c3'.repeat(24) }],
+    ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }],
   ]) assert.equal((await request(view + path, method, body)).status, 403, `${method} ${path}`);
   assert.deepEqual((await request(`/api/groups/${made.id}`)).data, full);
 });

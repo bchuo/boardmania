@@ -36,6 +36,11 @@ test('games nobody has played yet come last, and count once they are', () => {
   assert.deepEqual(stats.tagsInUse(group, stats.gamesOf(group)), ['War']);
 });
 
+test('a misspelled name is told apart from another game', () => {
+  for (const [a, b] of [['Wingspam', 'Wingspan'], ['Azull', 'Azul'], ['ticket-to-ride', 'Ticket to Ride']]) assert.ok(stats.alike(a, b), a);
+  for (const [a, b] of [['Azul', 'Catan'], ['Go', 'Uno'], ['Catan', 'Catan Junior']]) assert.ok(!stats.alike(a, b), a);
+});
+
 test('past games are suggested from part of a name, and through typos', () => {
   const plays = ['Ticket to Ride', 'Wingspan', 'The Crew', 'Orléans', 'Go', 'Azul', 'Catan', '7 Wonders'].map(game => play(game, ['Sam']));
   const suggest = typed => stats.matchingGames({ plays, games: [] }, typed);

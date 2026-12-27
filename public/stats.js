@@ -83,11 +83,19 @@ function typos(a, b) {
   return rows[a.length][b.length];
 }
 
+// How many typos to forgive in a name of this length.
+const typosAllowed = length => (length < 4 ? 0 : length < 8 ? 1 : 2);
+
+// Whether two names are the same but for a typo or two.
+function alike(a, b) {
+  return typos(plain(a), plain(b)) <= typosAllowed(Math.min(plain(a).length, plain(b).length));
+}
+
 // The group's games that could be what they're typing, best first. Forgives a typo or two in longer names.
 function matchingGames(group, typed) {
   const wanted = plain(typed);
   if (!wanted) return [];
-  const allowed = wanted.length < 4 ? 0 : wanted.length < 8 ? 1 : 2;
+  const allowed = typosAllowed(wanted.length);
   return gamesOf(group).flatMap(({ name }) => {
     const known = plain(name);
     if (known.startsWith(wanted)) return [{ name, rank: 0 }];

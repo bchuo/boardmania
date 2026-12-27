@@ -82,6 +82,11 @@ const saveTags = (db, groupId, game, tags, { onlyIfNone = false } = {}) => db.pr
   ON CONFLICT (group_id, name_key) DO UPDATE SET tags = excluded.tags${onlyIfNone ? " WHERE games.tags = '[]'" : ''}`)
   .bind(groupId, game.toLowerCase(), JSON.stringify(tags));
 
+// Puts a game on the list. One that's there already stays as it is.
+const listGame = (db, groupId, game) => db.prepare(`INSERT INTO games (group_id, name_key, tags, name) VALUES (?, ?, '[]', ?)
+  ON CONFLICT (group_id, name_key) DO UPDATE SET name = COALESCE(games.name, excluded.name)`).bind(groupId, game.toLowerCase(), game);
+const unlistGame = (db, groupId, game) => db.prepare('UPDATE games SET name = NULL WHERE group_id = ? AND name_key = ?').bind(groupId, game.toLowerCase());
+
 // Every game is one row, so two people logging at once can't overwrite each other.
 async function readPlays(db, groupId) {
   const { results } = await db.prepare('SELECT id, details FROM plays WHERE group_id = ? ORDER BY position').bind(groupId).all();
@@ -216,6 +221,10 @@ async function handle(request, db) {
       db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, match[2]),
       ...(corrected ? [db.prepare(`UPDATE OR ${clash} ratings SET game = ? WHERE group_id = ? AND game = ?`).bind(details.game.toLowerCase(), id, before.game.toLowerCase())] : []),
     ];
+    // The page says when the old name was only a typo. Then its place on the list moves along too.
+    if (corrected && body.misspelled === true && await db.prepare('SELECT 1 FROM games WHERE group_id = ? AND name_key = ? AND name IS NOT NULL').bind(id, before.game.toLowerCase()).first()) {
+      updates.push(listGame(db, id, details.game), unlistGame(db, id, before.game));
+    }
     // Saving without changing anything, or again after a lost reply, isn't worth a mention.
     const same = Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
     const saved = await db.batch([...updates, ...(same ? [] : [noteChange(db, id, match[2], 'changed', body)]), changesOf(db, id, match[2])]);
@@ -234,15 +243,14 @@ async function handle(request, db) {
   if (method === 'POST' && url.pathname.endsWith('/add-game')) {
     const game = text((await readBody(request))?.game, 80);
     if (!game) return send(400, { error: 'Enter the name of a game.' });
-    await db.prepare(`INSERT INTO games (group_id, name_key, tags, name) VALUES (?, ?, '[]', ?)
-      ON CONFLICT (group_id, name_key) DO UPDATE SET name = COALESCE(games.name, excluded.name)`).bind(id, game.toLowerCase(), game).run();
+    await listGame(db, id, game).run();
     return send(200, await readGroup(db, group));
   }
   // Takes it off again. Its tags stay, and so does everything that was logged: a game that was played is always on the list.
   if (method === 'POST' && url.pathname.endsWith('/remove-game')) {
     const game = text((await readBody(request))?.game, 80);
     if (!game) return send(400, { error: 'Enter the name of a game.' });
-    await db.prepare('UPDATE games SET name = NULL WHERE group_id = ? AND name_key = ?').bind(id, game.toLowerCase()).run();
+    await unlistGame(db, id, game).run();
     return send(200, await readGroup(db, group));
   }
   if (method === 'PUT' && url.pathname.endsWith('/piece')) {

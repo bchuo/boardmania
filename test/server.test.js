@@ -273,6 +273,16 @@ test('a game can be on the list before it is played, and come off again', async 
   assert.deepEqual(after.games[0], { name: 'azul', tags: ['Tiles'] });
   assert.deepEqual(after.plays, [play]);
 
+  // A misspelled one moves to its right name when its play is corrected. Correcting to another game leaves it.
+  const listed = async () => (await request(group)).data.games.flatMap(entry => entry.listed ?? []);
+  await add('Wingspam');
+  const { data: wing } = await request(`${group}/plays`, 'POST', { ...azul, game: 'Wingspam' });
+  await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Catan' });
+  assert.deepEqual(await listed(), ['Root', 'Wingspam']);
+  await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Wingspam' });
+  await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Wingspan', misspelled: true });
+  assert.deepEqual(await listed(), ['Root', 'Wingspan']);
+
   for (const path of ['add-game', 'remove-game']) {
     for (const bad of [{}, { game: ' ' }, { game: 7 }]) assert.equal((await request(`${group}/${path}`, 'POST', bad)).status, 400);
   }

@@ -689,6 +689,7 @@ function startEdit(play) {
   const carried = onlyTime ? tagsOf(group, play.game) : []; // A corrected name keeps its types.
   draft = {
     editing: true,
+    was: play.game,
     id: play.id,
     step: 1,
     game: play.game,
@@ -754,7 +755,8 @@ function afterTyping() {
   const typed = $('#game').value.trim();
   // While correcting a game, its own old name isn't a suggestion.
   const others = draft.editing ? group.plays.filter(({ id }) => id !== draft.id) : group.plays;
-  const matches = matchingGames({ ...group, plays: others }, typed);
+  const games = draft.editing ? group.games.filter(({ name }) => name !== same(draft.was)) : group.games;
+  const matches = matchingGames({ ...group, plays: others, games }, typed);
   const exact = matches.length === 1 && matches[0] === typed;
   $('#game-matches').hidden = !matches.length || exact;
   $('#game-matches .chips').replaceChildren(...matches.map(gameChip));
@@ -1013,13 +1015,15 @@ async function nextStep() {
     };
     if (details.scores.every(value => value === null)) details.scores = []; // How the server keeps a game without scores.
     // Types that only came along with a corrected name are for a new name, not for a game the group already has.
-    const leftAlone = saving.carried?.join() === saving.tags.join() && group.plays.some(({ game }) => same(game) === same(saving.game));
+    const leftAlone = saving.carried?.join() === saving.tags.join() && gamesOf(group).some(({ name }) => same(name) === same(saving.game));
     const tags = saving.tags.length && !leftAlone && !tagsOf(group, saving.game).length ? { tags: saving.tags } : {};
+    // A game that was only misspelled moves to its right name on the list. Picking another game leaves the first one there.
+    const misspelled = saving.editing && same(saving.game) !== same(saving.was) && alike(saving.was, saving.game) ? { misspelled: true } : {};
     const stillOpen = () => draft === saving && $('#log').open; // They may have closed it, or started another game.
     let reply;
     try {
       const plays = `/api/groups/${encodeURIComponent(id)}/plays`;
-      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, by });
+      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, by });
     } catch (error) {
       if (saving.editing && error.status === 404 && !error.noGroup) {
         if (stillOpen()) $('#log').close();
@@ -1046,12 +1050,12 @@ async function nextStep() {
     if (stillOpen()) $('#log').close();
     if (!isOpen(id)) return;
     if (!group) return openGroup(id); // They left and came back; what's loading may not have this game yet.
-    if (tags.tags) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { name: same(play.game), tags: tags.tags }] };
+    if (tags.tags) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { ...group.games.find(({ name }) => name === same(play.game)), name: same(play.game), tags: tags.tags }] };
     if (saving.editing) {
       const renamed = group.plays.some(entry => entry.id === play.id && same(entry.game) !== same(play.game));
       setPlays(group.plays.map(entry => (entry.id === play.id ? play : entry)), changes);
       toast(`${play.game} is updated.`);
-      if (renamed) await catchUp(); // Its ratings moved along.
+      if (renamed) await catchUp(); // Its ratings moved along, and its place on the list if it was misspelled.
       return;
     }
     setPlays([...group.plays.filter(entry => entry.id !== play.id), play], changes);

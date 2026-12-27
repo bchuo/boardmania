@@ -10,115 +10,12 @@ const stats = new Function(`${code}\nreturn { ${names.join(', ')} };`)();
 
 // A game with the first `winners` players winning.
 const play = (game, players, winners = 1, more = {}) => (
-  { id: game, game, date: '2026-02-28', players, winners: players.slice(0, winners), team: '', scores: [], places: [], ...more }
+  { id: game, game, date: '2026-02-28', players, winners: players.slice(0, winners), team: '', scores: [], ...more }
 );
 
-test('games are counted once whatever their capitals, and tags belong to the game', () => {
-  const group = {
-    plays: [play('Azul', ['Sam', 'Kim']), play('Wingspan', ['Kim', 'Sam']), play('azul', ['Kim', 'Sam'], 1, { date: '2026-03-01' })],
-    games: [{ name: 'azul', tags: ['Tiles', 'Strategy'] }, { name: 'wingspan', tags: ['strategy'] }, { name: 'chess', tags: ['Duel'] }],
-  };
-  assert.deepEqual(stats.gamesPlayed(group.plays), [{ name: 'Azul', plays: 2, last: '2026-03-01' }, { name: 'Wingspan', plays: 1, last: '2026-02-28' }]);
-  assert.deepEqual(stats.tagsOf(group, 'AZUL'), ['Tiles', 'Strategy']);
-  assert.deepEqual(stats.tagsOf(group, 'Catan'), []);
-  assert.deepEqual(stats.tagsInUse(group), ['Strategy', 'Tiles']); // Nobody has played chess.
-  assert.ok(stats.isTagged(group, 'Wingspan', 'Strategy'));
-});
-
-test('wins are counted for every type a game has', () => {
-  const group = {
-    plays: [play('Azul', ['Sam', 'Kim']), play('Azul', ['Kim', 'Sam']), play('Codenames', ['Sam', 'Kim'], 2), play('Chess', ['Sam', 'Kim']), play('Codenames', ['Kim', 'Lee'])],
-    games: [{ name: 'azul', tags: ['Tiles', 'Strategy'] }, { name: 'codenames', tags: ['Party'] }],
-  };
-  assert.deepEqual(stats.winsByTag(group, 'sam'), [{ tag: 'Strategy', plays: 2, wins: 1 }, { tag: 'Tiles', plays: 2, wins: 1 }, { tag: 'Party', plays: 1, wins: 1 }]);
-  assert.deepEqual(stats.winsByTag(group, 'Alexandria'), []);
-});
-
-test('a finishing order can come from the scores, whichever way they count', () => {
-  const players = ['Sam', 'Kim', 'Lee'];
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [10, 30, 20]), [3, 1, 2]);
-  assert.deepEqual(stats.placesFromScores(players, ['Sam'], [10, 30, 20]), [1, 3, 2]); // Golf: the lowest wins.
-  assert.deepEqual(stats.placesFromScores(players, ['Sam', 'Kim'], [30, 30, 20]), [1, 1, 3]);
-  assert.deepEqual(stats.placesFromScores(players, ['Lee'], [10, 30, 20]), []); // The scores don't explain the win.
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [10, 30, null]), []);
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [null, 0, 5]), []);
-  assert.deepEqual([1, 2, 3, 4, 11, 20].map(stats.ordinal), ['1st', '2nd', '3rd', '4th', '11th', '20th']);
-});
-
-test('the average place leaves out games without an order', () => {
-  const plays = [play('Azul', ['Sam', 'Kim', 'Lee'], 1, { places: [1, 2, 3] }), play('Azul', ['Kim', 'Sam', 'Lee'], 1, { places: [1, 2, 3] }), play('Azul', ['Sam', 'Kim'])];
-  assert.deepEqual(stats.averagePlace(plays, 'kim'), { plays: 2, average: 1.5 });
-  assert.equal(stats.averagePlace(plays, 'Alexandria').plays, 0);
-});
-
-test('results in a game run from oldest to newest', () => {
-  const plays = [
-    play('Azul', ['Sam', 'Kim'], 1, { date: '2026-03-02', places: [1, 2] }),
-    play('azul', ['Kim', 'Sam', 'Lee'], 1, { date: '2026-03-01', scores: [9, 0, null] }),
-    play('Azul', ['Sam', 'Kim'], 1, { date: '2026-03-02', places: [1, 2], scores: [4, 7] }),
-    play('Azul', ['Sam', 'Kim']), // Nothing to draw.
-    play('Chess', ['Sam', 'Kim'], 1, { places: [1, 2] }),
-    play('Azul', ['Kim', 'Lee'], 1, { places: [1, 2] }),
-  ];
-  assert.deepEqual(stats.resultsIn(plays, 'Sam', 'Azul'), [
-    { date: '2026-03-01', place: null, score: 0, players: 3 },
-    { date: '2026-03-02', place: 1, score: null, players: 2 },
-    { date: '2026-03-02', place: 1, score: 4, players: 2 },
-  ]);
-});
-
-test('head-to-head counts games one of them won, or who finished higher', () => {
-  const plays = [
-    play('Azul', ['Sam', 'Kim', 'Lee'], 1, { places: [1, 2, 3] }),
-    play('Azul', ['Sam', 'Kim', 'Lee'], 1, { places: [1, 3, 2], date: '2026-03-05' }),
-    play('Codenames', ['Sam', 'Kim', 'Lee'], 2),
-    play('Pandemic', ['Sam', 'Kim'], 2, { team: 'won' }),
-    play('Chess', ['Kim', 'Sam'], 1),
-  ];
-  const { together, wins, last } = stats.headToHead(plays, 'sam', 'Kim');
-  assert.deepEqual([together, wins, last.date], [5, [2, 1], '2026-03-05']);
-  assert.deepEqual(stats.headToHead(plays, 'Kim', 'Lee').wins, [1, 0]); // Only Codenames.
-  assert.deepEqual(stats.headToHead(plays, 'Kim', 'Lee', 'place').wins, [2, 1]);
-  assert.deepEqual(stats.headToHead(plays, 'Kim', 'Alexandria'), { together: 0, wins: [0, 0], last: null });
-  assert.deepEqual(stats.biggestRivalry(plays).names, ['Sam', 'Kim']);
-  assert.equal(stats.biggestRivalry([play('Solo', ['Sam'])]), null);
-});
-
-test('everyone gets a different piece, and choosing one moves as few others as possible', () => {
-  const names = ['sam', 'kim', 'lee', 'alexandria', 'jo'];
-  const automatic = stats.dealPieces(names, []);
-  assert.deepEqual(automatic.get('sam'), { color: 0, shape: 0 });
-  assert.deepEqual(automatic.get('lee'), { color: 2, shape: 2 });
-  const chosen = stats.dealPieces(names, [{ name: 'jo', color: 2, shape: 2 }, { name: 'gone', color: 1, shape: 1 }]);
-  assert.deepEqual(chosen.get('jo'), { color: 2, shape: 2 });
-  assert.deepEqual([chosen.get('sam'), chosen.get('alexandria')], [automatic.get('sam'), automatic.get('alexandria')]);
-  assert.equal(new Set([...chosen.values()].map(piece => JSON.stringify(piece))).size, names.length);
-  const crowd = stats.dealPieces(Array.from({ length: 40 }, (_, index) => `player ${index}`), [{ name: 'player 0', color: 3, shape: 3 }]);
-  assert.equal(crowd.size, 40);
-  assert.ok([...crowd.values()].every(piece => piece.color < 8 && piece.shape < 6));
-});
-
-test('ratings show the best first, under the names people use now', () => {
-  const group = {
-    plays: [play('Azul', ['Sam', 'Kim', 'Lee'])],
-    ratings: [{ game: 'azul', player: 'kim', stars: 5 }, { game: 'azul', player: 'gone', stars: 1 }, { game: 'azul', player: 'lee', stars: 2 }, { game: 'chess', player: 'sam', stars: 1 }],
-  };
-  assert.deepEqual(stats.ratingsOf(group, 'Azul'), [{ name: 'Kim', stars: 5 }, { name: 'Lee', stars: 2 }]);
-  assert.equal(stats.averageStars(stats.ratingsOf(group, 'Azul')), 3.5);
-  assert.equal(stats.averageStars([]), null);
-});
-
-test('taste match compares only games both have rated, and needs a few of them', () => {
-  const rate = (player, ...stars) => stars.flatMap((given, index) => (given ? [{ game: 'abcd'[index], player, stars: given }] : []));
-  const group = {
-    plays: [...'ABCD'].map(game => play(game, ['Sam', 'Kim', 'Lee', 'Jo'])),
-    ratings: [...rate('sam', 5, 4, 1, 3), ...rate('kim', 5, 4, 3, 0), ...rate('lee', 1, 0, 5, 5), ...rate('jo', 5, 4, 1, 3)],
-  };
-  assert.deepEqual(stats.tasteMatch(group, 'Sam', 'Kim'), { score: 83, missing: 0, loved: ['A', 'B'], split: [{ game: 'C', stars: [1, 3] }] });
-  assert.equal(stats.tasteMatch(group, 'Sam', 'Jo').score, 100);
-  assert.deepEqual(stats.tasteMatch(group, 'Sam', 'Lee').split, [{ game: 'A', stars: [5, 1] }, { game: 'C', stars: [1, 5] }, { game: 'D', stars: [3, 5] }]);
-  const few = stats.tasteMatch(group, 'Kim', 'Lee');
-  assert.deepEqual([few.score, few.missing], [null, 1]);
+test('games are counted once whatever their capitals', () => {
+  const plays = [play('Azul', ['Sam', 'Kim']), play('Wingspan', ['Kim', 'Sam']), play('azul', ['Kim', 'Sam'], 1, { date: '2026-03-01' })];
+  assert.deepEqual(stats.gamesPlayed(plays), [{ name: 'Azul', plays: 2, last: '2026-03-01' }, { name: 'Wingspan', plays: 1, last: '2026-02-28' }]);
 });
 
 test('past games are suggested from part of a name, and through typos', () => {
@@ -134,5 +31,8 @@ test('past games are suggested from part of a name, and through typos', () => {
   assert.deepEqual(suggest('Root'), []);
   assert.deepEqual(suggest('G'), ['Go']);
   assert.deepEqual(suggest('  !'), []);
+  assert.notEqual(stats.plain('ガス'), stats.plain('カス')); // Two different words.
+  assert.notEqual(stats.plain('Uno+'), stats.plain('Uno'));
+  assert.notEqual(stats.plain('♟️'), stats.plain('♠️'));
   assert.deepEqual(stats.matchingGames([...plays, play('Go Fish', ['Sam']), play('Go Fish', ['Sam']), play('Argo', ['Sam'])], 'go'), ['Go Fish', 'Go', 'Argo']);
 });

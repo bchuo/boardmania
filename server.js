@@ -44,9 +44,6 @@ function readPlay(body) {
   let winners = names(body?.winners ?? [body?.winner]);
   // One score per player, in the same order. null means that player has none.
   let scores = body?.scores ?? [];
-  // Where each player finished, in the same order, or empty if nobody kept track.
-  let places = body?.places ?? [];
-  const note = text(body?.note, 500);
 
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
   check(game && validDate && players.length >= 1 && players.length <= 20 && unique(players), 'Enter a game, a valid date, and 1–20 different players.');
@@ -55,61 +52,18 @@ function readPlay(body) {
   check(unique(winners) && winners.every(name => players.includes(name)), 'Every winner must be one of the players.');
   check(Array.isArray(scores) && (!scores.length || scores.length === players.length) && scores.every(score => score === null || (Number.isFinite(score) && Math.abs(score) <= 1e9)), 'Scores must be numbers, one for each player.');
   if (scores.every(score => score === null)) scores = [];
-  if (team || !winners.length) places = []; // Only a game that someone won has a finishing order.
-  check(Array.isArray(places) && (!places.length || places.length === players.length) && places.every((place, index) => (
-    Number.isInteger(place) && place >= 1 && place <= 20 && (place === 1) === winners.includes(players[index]))), 'Give every player a place, with the winners in 1st.');
-  places = places.map(place => 1 + places.filter(other => other < place).length); // After two in 1st comes 3rd.
-  return { game, date, players, winners, team, scores, places, note };
+  return { game, date, players, winners, team, scores };
 }
 
-// Fills in what older games were saved without. The first ones had one `winner`, or '' for nobody.
+// Games logged before ties, team games and scores had one `winner`, or '' for nobody.
 function upgradePlay({ winner, ...play }) {
-  return { winners: winner ? [winner] : [], team: '', scores: [], places: [], note: '', ...play };
+  return play.winners ? play : { ...play, winners: winner ? [winner] : [], team: '', scores: [] };
 }
-
-// The types a game was tagged with. Keeps the first spelling of each.
-function readTags(value) {
-  if (!Array.isArray(value)) throw Object.assign(new Error('Invalid request.'), { status: 400 });
-  const tags = new Map();
-  for (const tag of value.map(entry => text(entry, 24)).filter(Boolean)) if (!tags.has(tag.toLowerCase())) tags.set(tag.toLowerCase(), tag);
-  if (tags.size > 8) throw Object.assign(new Error('A game can have up to 8 tags.'), { status: 400 });
-  return [...tags.values()];
-}
-
-// Tags belong to the game, so they cover every time it was played.
-const saveTags = (db, groupId, game, tags) => db.prepare('INSERT INTO games (group_id, name_key, tags) VALUES (?, ?, ?) ON CONFLICT (group_id, name_key) DO UPDATE SET tags = excluded.tags')
-  .bind(groupId, game.toLowerCase(), JSON.stringify(tags));
 
 // Every game is one row, so two people logging at once can't overwrite each other.
 async function readPlays(db, groupId) {
   const { results } = await db.prepare('SELECT id, details FROM plays WHERE group_id = ? ORDER BY position').bind(groupId).all();
   return results.map(row => upgradePlay({ id: row.id, ...JSON.parse(row.details) }));
-}
-
-// Everything the page needs to draw a group.
-async function readGroup(db, id, name) {
-  const plays = await readPlays(db, id);
-  const [games, pieces, ratings, changes] = await db.batch([
-    db.prepare('SELECT name_key, tags FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
-    db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
-    db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
-    db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
-  ]);
-  return {
-    name,
-    plays,
-    games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags) })),
-    pieces: pieces.results,
-    ratings: ratings.results,
-    changes: changes.results,
-  };
-}
-
-// Notes who logged or changed a game, and when. There are no accounts, so it's the name they gave.
-function noteChange(db, groupId, playId, kind, body) {
-  const name = text(body?.by, 40);
-  return db.prepare('INSERT OR IGNORE INTO changes (group_id, play_id, kind, player, name, at) VALUES (?, ?, ?, ?, ?, ?)')
-    .bind(groupId, playId, kind, name.toLowerCase(), name, new Date().toISOString());
 }
 
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
@@ -122,17 +76,9 @@ async function renamePlayer(db, groupId, plays, from, to) {
     { id, details: { ...details, players: swap(details.players), winners: swap(details.winners) } }
   ));
   // One statement, so every game changes or none does, however many there are.
-  const games = db.prepare(`UPDATE plays SET details = json_extract(change.value, '$.details')
+  await db.prepare(`UPDATE plays SET details = json_extract(change.value, '$.details')
     FROM json_each(?) AS change WHERE plays.group_id = ? AND plays.id = json_extract(change.value, '$.id')`)
-    .bind(JSON.stringify(changes), groupId);
-  const changed = db.prepare('UPDATE changes SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase());
-  if (sameName(from, to)) return db.batch([games, changed]);
-  // Their piece and ratings move along, unless the person they become already has their own.
-  const names = [from.toLowerCase(), to.toLowerCase()];
-  await db.batch([games, changed, ...['pieces', 'ratings'].flatMap(table => [
-    db.prepare(`UPDATE OR IGNORE ${table} SET player = ? WHERE group_id = ? AND player = ?`).bind(names[1], groupId, names[0]),
-    db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(groupId, names[0]),
-  ])]);
+    .bind(JSON.stringify(changes), groupId).run();
 }
 
 async function handle(request, db) {
@@ -147,82 +93,31 @@ async function handle(request, db) {
     if (!name) return send(400, { error: 'Enter a group name.' });
     const id = randomId(24);
     await db.prepare('INSERT INTO groups (id, name) VALUES (?, ?)').bind(id, name).run();
-    return send(201, { id, ...await readGroup(db, id, name) });
+    return send(201, { id, name, plays: [] });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await db.prepare('SELECT name FROM groups WHERE id = ?').bind(match[1]).first();
   if (!group) return send(404, { error: 'Group not found.' });
   const id = match[1];
 
   if (method === 'GET' && url.pathname.endsWith(id)) {
-    return send(200, await readGroup(db, id, group.name));
+    return send(200, { name: group.name, plays: await readPlays(db, id) });
   }
   if (method === 'POST' && url.pathname.endsWith('/plays')) {
     const body = await readBody(request);
     const playId = body?.id ?? randomId(12);
     if (typeof playId !== 'string' || !/^[a-f0-9]{24}$/.test(playId)) return send(400, { error: 'Invalid request.' });
     const details = readPlay(body);
-    const tags = body.tags === undefined ? [] : [saveTags(db, id, details.game, readTags(body.tags))];
     // The page picks the id, so a retry after a lost reply updates the game instead of adding it again.
-    await db.batch([db.prepare('INSERT INTO plays (group_id, id, details) VALUES (?, ?, ?) ON CONFLICT (group_id, id) DO UPDATE SET details = excluded.details')
-      .bind(id, playId, JSON.stringify(details)), noteChange(db, id, playId, 'logged', body), ...tags]);
+    await db.prepare('INSERT INTO plays (group_id, id, details) VALUES (?, ?, ?) ON CONFLICT (group_id, id) DO UPDATE SET details = excluded.details')
+      .bind(id, playId, JSON.stringify(details)).run();
     return send(201, { id: playId, ...details });
   }
   if (method === 'PUT' && match[2]) {
-    const body = await readBody(request);
-    const details = readPlay(body);
-    const tags = body.tags === undefined ? null : readTags(body.tags);
-    const before = (await readPlays(db, id)).find(play => play.id === match[2]);
-    if (!before) return send(404, { error: 'Play not found.' });
-    // A page that was opened before notes existed doesn't send one, so keep what's there.
-    if (body.note === undefined) details.note = before.note;
-    const update = db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, match[2]);
-    // Saving without changing anything, or again after a lost reply, isn't worth a mention.
-    const same = Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
-    const [{ meta }] = await db.batch(same ? [update] : [update, noteChange(db, id, match[2], 'changed', body)]);
-    if (!meta.changes) return send(404, { error: 'Play not found.' });
-    if (tags) await saveTags(db, id, details.game, tags).run();
-    return send(200, { id: match[2], ...details });
-  }
-  if (method === 'PUT' && url.pathname.endsWith('/tags')) {
-    const body = await readBody(request);
-    const game = text(body?.game, 80);
-    if (!game) return send(400, { error: 'Enter a game.' });
-    await saveTags(db, id, game, readTags(body.tags)).run();
-    return send(200, await readGroup(db, id, group.name));
-  }
-  if (method === 'PUT' && url.pathname.endsWith('/piece')) {
-    const body = await readBody(request);
-    const player = text(body?.name, 40);
-    const { color, shape } = body ?? {};
-    const inRange = (value, count) => Number.isInteger(value) && value >= 0 && value < count;
-    if (!player || !inRange(color, 8) || !inRange(shape, 6)) return send(400, { error: 'Invalid request.' });
-    if (!(await readPlays(db, id)).some(play => playedIn(play, player))) return send(404, { error: 'That player isn’t in this group any more.' });
-    try {
-      await db.prepare('INSERT INTO pieces (group_id, player, color, shape) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, player) DO UPDATE SET color = excluded.color, shape = excluded.shape')
-        .bind(id, player.toLowerCase(), color, shape).run();
-    } catch (error) {
-      if (/UNIQUE/.test(error.message)) return send(409, { error: 'Someone just chose that piece. Pick another one.' });
-      throw error;
-    }
-    return send(200, await readGroup(db, id, group.name));
-  }
-  if (method === 'PUT' && url.pathname.endsWith('/rating')) {
-    const body = await readBody(request);
-    const player = text(body?.name, 40);
-    const game = text(body?.game, 80);
-    const { stars } = body ?? {};
-    if (!player || !game || !Number.isInteger(stars) || stars < 0 || stars > 5) return send(400, { error: 'Invalid request.' });
-    const plays = await readPlays(db, id);
-    if (!plays.some(play => playedIn(play, player))) return send(404, { error: 'That player isn’t in this group any more.' });
-    if (!plays.some(play => sameName(play.game, game))) return send(404, { error: 'That game isn’t in this group any more.' });
-    const key = [id, game.toLowerCase(), player.toLowerCase()];
-    // No stars takes a rating back.
-    await (stars
-      ? db.prepare('INSERT INTO ratings (group_id, game, player, stars) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, game, player) DO UPDATE SET stars = excluded.stars').bind(...key, stars)
-      : db.prepare('DELETE FROM ratings WHERE group_id = ? AND game = ? AND player = ?').bind(...key)).run();
-    return send(200, await readGroup(db, id, group.name));
+    const details = readPlay(await readBody(request));
+    const { meta } = await db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, match[2]).run();
+    return meta.changes ? send(200, { id: match[2], ...details }) : send(404, { error: 'Play not found.' });
   }
   if (method === 'POST' && url.pathname.endsWith('/rename-player')) {
     const body = await readBody(request);
@@ -237,13 +132,10 @@ async function handle(request, db) {
       if (both) return send(409, { error: `${from} and ${to} played ${both.game} together, so they can’t be the same person.` });
     }
     await renamePlayer(db, id, plays, from, to);
-    return send(200, await readGroup(db, id, group.name));
+    return send(200, { name: group.name, plays: await readPlays(db, id) });
   }
   if (method === 'DELETE' && match[2]) {
-    const [{ meta }] = await db.batch([
-      db.prepare('DELETE FROM plays WHERE group_id = ? AND id = ?').bind(id, match[2]),
-      db.prepare('DELETE FROM changes WHERE group_id = ? AND play_id = ?').bind(id, match[2]),
-    ]);
+    const { meta } = await db.prepare('DELETE FROM plays WHERE group_id = ? AND id = ?').bind(id, match[2]).run();
     return meta.changes ? send(200, { ok: true }) : send(404, { error: 'Play not found.' });
   }
   return send(404, { error: 'Not found.' });

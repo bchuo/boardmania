@@ -743,7 +743,9 @@ function gameChip(game) {
 // Offers past games that look like what's typed. Only asks for a type if the game has none yet.
 function afterTyping() {
   const typed = $('#game').value.trim();
-  const matches = matchingGames(group.plays, typed);
+  // While correcting a game, its own old name isn't a suggestion.
+  const others = draft.editing ? group.plays.filter(({ id }) => id !== draft.id) : group.plays;
+  const matches = matchingGames(others, typed);
   const exact = matches.length === 1 && matches[0] === typed;
   $('#game-matches').hidden = !matches.length || exact;
   $('#game-matches .chips').replaceChildren(...matches.map(gameChip));
@@ -1218,8 +1220,8 @@ function renderStars() {
     return button;
   }));
   if (focused >= 0) $('#my-stars').children[focused].focus();
-  $('#stars-as').hidden = !me;
-  $('#stars-as span').textContent = mine ? `Your rating, ${me}. Tap it again to take it back.` : `Tap to rate it as ${me}.`;
+  $('#stars-other').hidden = !me;
+  $('#stars-as span').textContent = !me ? 'Tap a star to add your rating.' : mine ? `Your rating, ${me}. Tap it again to take it back.` : `Tap to rate it as ${me}.`;
   $('#all-stars').replaceChildren(...ratings.map(({ name, stars }) => {
     const item = element('li');
     const row = element('span', 'stars');
@@ -1848,8 +1850,8 @@ function openInvite() {
   $('#invite-kinds input').checked = true;
   $('#invite-kinds').hidden = !group.viewKey; // An older server only has the one link.
   $('#invite-share').hidden = !navigator.share;
-  showInvite();
   showPart('#invite-link-part', '#invite-title');
+  showInvite();
   catchUp().then(() => { if (group) showInvite(); }); // They may be about to share a link that was replaced.
 }
 
@@ -1857,6 +1859,7 @@ function showInvite() {
   const watch = watching() || $('#invite-kinds input:checked').value === 'view';
   const key = watch && group.viewKey ? group.viewKey : groupId;
   $('#invite-link').value = `${location.origin}/?group=${encodeURIComponent(key)}`;
+  $('#invite-link').scrollLeft = $('#invite-link').scrollWidth; // The end is what tells the two links apart.
   $('#invite-words').textContent = watch ? 'Anyone with this link can look around, but not change anything.' : 'Anyone with this link can see, add, change and remove games.';
   $('#invite-replace').hidden = watch || !group.viewKey;
 }
@@ -1920,8 +1923,8 @@ async function replaceLink() {
   }
   if (!isOpen(id)) return;
   if (!$('#invite').open) return toast('The link is replaced. Find the new one under Invite friends.');
-  showInvite();
   showPart('#invite-link-part', '#invite-title');
+  showInvite();
   toast('Here’s the new link. The old one is gone.');
 }
 

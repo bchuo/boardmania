@@ -240,6 +240,8 @@ dialog::backdrop { background: #2b1740b3; }
 .card .add-row .button.quiet { min-height: 52px; background: var(--lilac); box-shadow: none; }
 .play-history { overflow-wrap: anywhere; margin-top: 16px; color: var(--soft); font-size: 15px; }
 .play-history:empty { display: none; }
+#games { margin-top: 16px; } /* So the stars stay put when a rating makes the page longer. */
+.watching-only #invite-words { margin-top: 8px; }
 .kinds { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 16px 0 12px; padding: 5px; border-radius: 16px; background: #f3eeff; }
 .card .kinds label { margin: 0; }
 .kinds input { position: absolute; width: 1px; min-height: 0; height: 1px; margin: 0; opacity: 0; }
@@ -252,6 +254,7 @@ dialog::backdrop { background: #2b1740b3; }
 .player-head .piece { width: 52px; height: 91px; margin-top: -14px; }
 .player-head button { flex: none; padding: 0; border: 0; border-radius: 12px; background: none; }
 .piece-preview .piece { width: 88px; height: 154px; margin: -10px auto 14px; }
+#piece-shapes { grid-template-columns: repeat(3, 1fr); }
 .piece-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 8px; margin-top: 14px; }
 #piece-colors { grid-template-columns: repeat(4, 1fr); }
 .card .piece-choice { position: relative; display: grid; place-items: center; min-height: 52px; margin: 0; border-radius: 13px; background: #f3eeff; }

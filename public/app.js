@@ -397,7 +397,7 @@ function startLog(game = '') {
     id: Array.from(crypto.getRandomValues(new Uint8Array(12)), byte => byte.toString(16).padStart(2, '0')).join(''),
     step: 1,
     game: '',
-    fresh: true, // until they get to the players
+    fresh: true, // until they choose the players
     names: regulars(),
     playing: tonight(),
     winners: new Set(),
@@ -408,11 +408,15 @@ function startLog(game = '') {
   if (group.plays.some(play => same(play.game) === same(game))) {
     draft.game = game;
     goToStep(2);
+    draft.fresh = true; // They haven't touched the players yet.
   } else if (game) $('#game').value = game;
   // A friend may have renamed someone since this page loaded, so use the latest names if they arrive in time.
   const mine = draft;
+  const known = group;
   catchUp().then(() => {
-    if (draft === mine && mine.fresh && group) Object.assign(mine, { names: regulars(), playing: tonight() });
+    if (draft !== mine || !mine.fresh || !group || group === known) return;
+    Object.assign(mine, { names: regulars(), playing: tonight() });
+    if (mine.step === 2) renderPlayerTiles();
   });
 }
 
@@ -452,7 +456,6 @@ function openLog(date) {
     });
     return chip;
   }));
-  if (draft.game && !games.includes(draft.game)) $('#game').value = draft.game;
   $('#log').showModal();
   goToStep(1);
 }
@@ -465,12 +468,20 @@ function goToStep(step) {
   $('#log-back').style.visibility = step === 1 ? 'hidden' : 'visible';
   $('#log-die').setAttribute('aria-label', `Step ${step} of 3`);
   logError('');
-  if (step === 1) for (const chip of $('#game-chips').children) chip.setAttribute('aria-pressed', chip.textContent === draft.game);
+  if (step === 1) {
+    const chips = [...$('#game-chips').children];
+    for (const chip of chips) chip.setAttribute('aria-pressed', chip.textContent === draft.game);
+    // The game they chose is either one of the buttons or in the box, so they can always see it.
+    if (draft.game) $('#game').value = chips.some(chip => chip.textContent === draft.game) ? '' : draft.game;
+  }
   if (step === 2) {
     draft.fresh = false;
     renderPlayerTiles();
   }
-  if (step === 3) renderWinnerTiles();
+  if (step === 3) {
+    draft.fresh = false;
+    renderWinnerTiles();
+  }
   $('#log-form').scrollTop = 0;
   if (step === 1 && !$('#game-chips').children.length) $('#game').focus();
   else if (step === 2 && !draft.names.length) $('#new-player').focus();
@@ -491,6 +502,7 @@ function tile(name, marker, checked, onChange) {
 
 function renderPlayerTiles() {
   $('#player-tiles').replaceChildren(...draft.names.map(name => tile(name, piece(name), draft.playing.has(same(name)), checked => {
+    draft.fresh = false;
     if (checked) draft.playing.add(same(name));
     else draft.playing.delete(same(name));
   })));
@@ -555,7 +567,7 @@ function addPlayers() {
     draft.playing.add(same(name));
   }
   $('#new-player').value = '';
-  if (typed.length) { logError(''); renderPlayerTiles(); }
+  if (typed.length) { draft.fresh = false; logError(''); renderPlayerTiles(); }
   return typed.length > 0;
 }
 
@@ -795,6 +807,10 @@ function gamesOnTheTable() {
   }
 }
 
+function rememberTable() {
+  try { localStorage.setItem(tableKey(), JSON.stringify({ day: localDate(), games: onTable })); } catch { /* Private browsing: they'll tap them again next time. */ }
+}
+
 function openPicker() {
   onTable = gamesOnTheTable();
   picked = '';
@@ -814,6 +830,7 @@ function renderPicker() {
     chip.setAttribute('aria-pressed', ticked());
     chip.addEventListener('click', () => {
       onTable = ticked() ? onTable.filter(other => same(other) !== same(game)) : [...onTable, game];
+      rememberTable();
       chip.setAttribute('aria-pressed', ticked());
       $('#picker-error').textContent = '';
     });
@@ -827,6 +844,7 @@ function addToTable() {
   if (!typed) return false;
   const known = gamesPlayed(group.plays).find(({ name }) => same(name) === same(typed))?.name || typed;
   if (!onTable.some(game => same(game) === same(known))) onTable.push(known);
+  rememberTable();
   $('#picker-error').textContent = '';
   renderPicker();
   return true;
@@ -838,7 +856,6 @@ function rollForGame() {
     $('#picker-error').textContent = 'Pick at least two games to choose from.';
     return;
   }
-  try { localStorage.setItem(tableKey(), JSON.stringify({ day: localDate(), games: onTable })); } catch { /* Private browsing: they'll tap them again next time. */ }
   const choices = onTable.filter(game => game !== picked); // Rolling again always gives another game.
   picked = choices[Math.floor(Math.random() * choices.length)];
   const cube = die();
@@ -846,6 +863,7 @@ function rollForGame() {
   $('#picked-die').replaceChildren(cube);
   $('#picked-game').textContent = picked;
   showPart('#picked', '#picked-game');
+  for (const landing of $('#picked-game').getAnimations()) { landing.cancel(); landing.play(); } // Rolling again keeps the name back too.
 }
 
 // ---------- Invites ----------

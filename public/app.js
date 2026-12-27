@@ -283,19 +283,35 @@ function die(crowned = false) {
 
 // ---------- Group page ----------
 
-// Is this the type of game they're looking at? Everything is, until they pick one.
-const hasTag = ({ game }) => !$('#tag').value || isTagged(group, game, $('#tag').value);
+// Is this what they're looking at? Everything is, until they pick a type or a game.
+const inFilter = ({ game }) => (!$('#tag').value || isTagged(group, game, $('#tag').value)) && (!$('#game-filter').value || same(game) === same($('#game-filter').value));
+
+// Says what they picked, or nothing. A game says more than its type.
+const filterInWords = () => $('#game-filter').value || $('#tag').value;
+
+// Keeps what was picked, if it's still there.
+function fillFilter(select, all, names) {
+  const chosen = names.find(name => same(name) === same(select.value)) || '';
+  select.replaceChildren(...['', ...names].map(name => {
+    const option = element('option', '', name || all);
+    option.value = name;
+    return option;
+  }));
+  select.value = chosen;
+}
 
 function renderTagFilter() {
   const tags = tagsInUse(group);
-  const chosen = tags.find(tag => same(tag) === same($('#tag').value)) || '';
   $('#tag').hidden = !tags.length;
-  $('#tag').replaceChildren(...['', ...tags].map(tag => {
-    const option = element('option', '', tag || 'every type');
-    option.value = tag;
-    return option;
-  }));
-  $('#tag').value = chosen;
+  fillFilter($('#tag'), 'every type', tags);
+}
+
+// Offers only games of the type they picked.
+function renderGameFilter() {
+  const games = gamesPlayed(group.plays).map(({ name }) => name);
+  const several = games.length > 1;
+  $('#game-filter').hidden = !several;
+  fillFilter($('#game-filter'), 'every game', several ? games.filter(game => !$('#tag').value || isTagged(group, game, $('#tag').value)) : []);
 }
 
 // The games that count towards the race.
@@ -304,7 +320,7 @@ function playsInView() {
   const from = $('#period-from').value;
   const to = $('#period-to').value;
   const today = localDate();
-  return group.plays.filter(hasTag).filter(({ date }) => {
+  return group.plays.filter(inFilter).filter(({ date }) => {
     if (period === 'all') return true;
     if (period === 'custom') return (!from || date >= from) && (!to || date <= to);
     if (period === 'lastyear') return date.startsWith(String(today.slice(0, 4) - 1));
@@ -320,7 +336,7 @@ function streakInWords(plays, name) {
   const run = `${current} wins in a row`;
   if (current < best) return { on: true, words: `${run}, best ${best}` };
   // The best one this month may not be their best ever.
-  return { on: true, words: best === streaksOf(group.plays.filter(hasTag), name).best ? `${run}, a personal best` : run };
+  return { on: true, words: best === streaksOf(group.plays.filter(inFilter), name).best ? `${run}, a personal best` : run };
 }
 
 // A strip of the board with a piece on it.
@@ -381,7 +397,7 @@ function renderRace() {
   const top = gamesPlayed(plays)[0];
   if (!group.plays.length) $('#tally').textContent = watching() ? 'Nobody’s on the board yet.' : 'Nobody’s on the board yet. Log your first game and the race is on.';
   else if (!plays.length) $('#tally').textContent = 'No games in this stretch.';
-  else if (top.plays === 1) $('#tally').textContent = `${count(plays.length, 'game')} played so far.`;
+  else if (top.plays === 1 || $('#game-filter').value) $('#tally').textContent = `${count(plays.length, 'game')} played so far.`;
   else $('#tally').textContent = `${count(plays.length, 'game')} played. ${top.name} hits the table most, ${count(top.plays, 'time')} so far.`;
 }
 
@@ -398,11 +414,10 @@ function summary(play) {
 
 function renderNights() {
   const nights = new Map();
-  const tag = $('#tag').value;
-  $('#nights-tag').hidden = !tag;
-  $('#nights-tag').textContent = `${tag} only. Show all`;
+  $('#nights-filter').hidden = !filterInWords();
+  $('#nights-filter').textContent = `${filterInWords()} only. Show all`;
   group.plays
-    .filter(hasTag)
+    .filter(inFilter)
     .map((play, index) => ({ play, index }))
     .sort((a, b) => b.play.date.localeCompare(a.play.date) || b.index - a.index)
     .forEach(({ play }) => nights.set(play.date, [...(nights.get(play.date) || []), play]));
@@ -435,6 +450,7 @@ function render() {
   $('#open-rivals').hidden = standings(group.plays).length < 2;
   document.title = `${group.name} · Boardmania`;
   renderTagFilter();
+  renderGameFilter();
   renderRace();
   renderNights();
   refreshGames();
@@ -481,6 +497,7 @@ function enterGroup(id, data) {
   nightsShown = NIGHTS_AT_A_TIME;
   $('#period').value = 'all';
   $('#tag').value = '';
+  $('#game-filter').value = '';
   remember();
   render();
   show('group');
@@ -1323,7 +1340,7 @@ function showPlayer(name) {
 
 function renderPlayerWords(player) {
   // The race may be showing less, such as one month or one type of game.
-  $('#player-wins').textContent = `${count(player.wins, 'win')} in ${count(player.plays, 'game')}, ${$('#tag').value ? 'all time and every type' : 'all time'}`;
+  $('#player-wins').textContent = `${count(player.wins, 'win')} in ${count(player.plays, 'game')}, all time${$('#game-filter').value ? ' and every game' : $('#tag').value ? ' and every type' : ''}`;
   const titles = titlesOf(group.plays, player.name);
   $('#player-titles').hidden = !titles.length;
   $('#player-titles').textContent = `Champion of ${list(titles.length > 4 ? [...titles.slice(0, 3), `${titles.length - 3} more`] : titles)}`;
@@ -1624,13 +1641,14 @@ async function renamePlayer(from, to, merge) {
 
 // ---------- Rivals ----------
 
-// Says which games count, such as "This year, Party games".
+// Says which games count, such as "This year, Party games" or "This year, Catan".
 function viewInWords() {
   const from = $('#period-from').value;
   const to = $('#period-to').value;
   const dates = [from && `from ${dayName(from)}`, to && `up to ${dayName(to)}`].filter(Boolean).join(' ');
   const when = ($('#period').value === 'custom' && dates) || ($('#period').value === 'custom' ? 'all time' : $('#period').selectedOptions[0].textContent);
-  return `${when[0].toUpperCase()}${when.slice(1)}${$('#tag').value ? `, ${$('#tag').value} games` : ''}`;
+  const what = $('#game-filter').value || ($('#tag').value && `${$('#tag').value} games`);
+  return `${when[0].toUpperCase()}${when.slice(1)}${what ? `, ${what}` : ''}`;
 }
 
 function showRivals() {
@@ -1736,12 +1754,15 @@ function recapCount(plays) {
   return plays.length ? `${count(plays.length, 'game')} over ${count(nights, 'game night')}` : 'No games in this stretch.';
 }
 
+// With one game picked, it's no news which one was played most.
+const awardsInView = plays => recapAwards(group, plays).filter(({ title }) => title !== 'Most played' || !$('#game-filter').value);
+
 function renderRecap() {
   const plays = playsInView();
   $('#recap-dates').hidden = $('#period').value !== 'custom';
-  $('#recap-count').textContent = `${recapCount(plays)}${$('#tag').value ? ` (${$('#tag').value} only)` : ''}`;
+  $('#recap-count').textContent = `${recapCount(plays)}${filterInWords() ? ` (${filterInWords()} only)` : ''}`;
   $('#recap .actions').hidden = !plays.length;
-  $('#recap-awards').replaceChildren(...recapAwards(group, plays).map(({ title, who, headline, words }) => {
+  $('#recap-awards').replaceChildren(...awardsInView(plays).map(({ title, who, headline, words }) => {
     const item = element('li', title === 'Top of the table' ? 'top' : '');
     const pieces = element('span', 'award-pieces');
     pieces.append(...(who.length ? who.map(name => piece(name, title === 'Top of the table' ? 'on' : '')) : [die()]));
@@ -1755,7 +1776,7 @@ function renderRecap() {
 // Leaves out the group's link, because that would let whoever reads the recap change the games.
 function recapInWords() {
   const plays = playsInView();
-  const awards = recapAwards(group, plays).map(({ emoji, title, headline, words }) => `${emoji} ${title}: ${headline}. ${words}`);
+  const awards = awardsInView(plays).map(({ emoji, title, headline, words }) => `${emoji} ${title}: ${headline}. ${words}`);
   return [`${group.name}: ${viewInWords()}`, recapCount(plays), '', ...awards].join('\n');
 }
 
@@ -1981,8 +2002,9 @@ $('#oops-retry').addEventListener('click', () => openGroup(groupId));
 $('#period').addEventListener('change', renderRace);
 $('#period-from').addEventListener('change', renderRace);
 $('#period-to').addEventListener('change', renderRace);
-$('#tag').addEventListener('change', () => { renderRace(); renderNights(); });
-$('#nights-tag').addEventListener('click', () => { $('#tag').value = ''; renderRace(); renderNights(); $('#nights button')?.focus({ preventScroll: true }); });
+$('#tag').addEventListener('change', () => { renderGameFilter(); renderRace(); renderNights(); });
+$('#game-filter').addEventListener('change', () => { renderRace(); renderNights(); });
+$('#nights-filter').addEventListener('click', () => { $('#tag').value = ''; $('#game-filter').value = ''; renderGameFilter(); renderRace(); renderNights(); $('#nights button')?.focus({ preventScroll: true }); });
 $('#race-more').addEventListener('click', () => { wholeRace = !wholeRace; renderRace(); });
 $('#nights-more').addEventListener('click', () => { nightsShown += NIGHTS_AT_A_TIME * 2; renderNights(); });
 

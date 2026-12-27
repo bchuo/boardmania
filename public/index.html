@@ -79,15 +79,16 @@
       <p class="watching">You’re watching. This link can’t change anything.</p>
       <div id="race-head" class="race-head">
         <h2>Who’s winning</h2>
+        <select id="period" aria-label="Count wins from">
+          <option value="all">all time</option>
+          <option value="year">this year</option>
+          <option value="lastyear">last year</option>
+          <option value="month">this month</option>
+          <option value="custom">pick dates</option>
+        </select>
         <div class="filters">
-          <select id="period" aria-label="Count wins from">
-            <option value="all">all time</option>
-            <option value="year">this year</option>
-            <option value="lastyear">last year</option>
-            <option value="month">this month</option>
-            <option value="custom">pick dates</option>
-          </select>
           <select id="tag" aria-label="Type of game" hidden></select>
+          <select id="game-filter" aria-label="Game" hidden></select>
         </div>
       </div>
       <div id="custom-period" class="custom-period" hidden>
@@ -115,7 +116,7 @@
     </section>
     <section id="nights-side" class="nights-side" aria-labelledby="nights-title">
       <h2 id="nights-title">Game nights</h2>
-      <button id="nights-tag" class="showing" type="button" hidden></button>
+      <button id="nights-filter" class="showing" type="button" hidden></button>
       <div id="nights"></div>
       <button id="nights-more" class="link" type="button" hidden>Show older games</button>
     </section>

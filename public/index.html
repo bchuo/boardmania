@@ -73,15 +73,12 @@
       <h1 id="group-title"></h1>
       <div id="race-head" class="race-head">
         <h2>Who’s winning</h2>
-        <div class="filters">
-          <select id="period" aria-label="Count wins from">
-            <option value="all">all time</option>
-            <option value="year">this year</option>
-            <option value="month">this month</option>
-            <option value="custom">pick dates</option>
-          </select>
-          <select id="tag" aria-label="Type of game" hidden></select>
-        </div>
+        <select id="period" aria-label="Count wins from">
+          <option value="all">all time</option>
+          <option value="year">this year</option>
+          <option value="month">this month</option>
+          <option value="custom">pick dates</option>
+        </select>
       </div>
       <div id="custom-period" class="custom-period" hidden>
         <label>From <input id="period-from" type="date"></label>
@@ -99,15 +96,12 @@
       <p id="tally" class="tally"></p>
       <nav class="more" aria-label="More about this group">
         <button id="open-players" class="link" type="button">Players</button>
-        <button id="open-games" class="link" type="button">Games</button>
-        <button id="open-rivals" class="link" type="button">Rivals</button>
         <button id="open-picker" class="link" type="button">Pick a game</button>
       </nav>
       <div class="log-bar"><button id="open-log" class="button big" type="button">Log a game</button></div>
     </section>
     <section id="nights-side" class="nights-side" aria-labelledby="nights-title">
       <h2 id="nights-title">Game nights</h2>
-      <button id="nights-tag" class="showing" type="button" hidden></button>
       <div id="nights"></div>
       <button id="nights-more" class="link" type="button" hidden>Show older games</button>
     </section>
@@ -125,12 +119,6 @@
         <div id="game-chips" class="chips"></div>
         <label for="game" id="game-label"></label>
         <input id="game" maxlength="80" autocomplete="off" enterkeyhint="next" aria-describedby="log-error">
-        <fieldset id="log-tags" class="tag-picker" hidden>
-          <legend>What type of game is it?</legend>
-          <div class="chips"></div>
-          <label for="log-tag">Another type</label>
-          <div class="add-row"><input id="log-tag" maxlength="24" autocomplete="off" enterkeyhint="done"><button class="button quiet" type="button">Add</button></div>
-        </fieldset>
       </div>
       <div class="step" data-step="2">
         <div id="player-tiles" class="tiles" role="group" aria-labelledby="log-title"></div>
@@ -141,10 +129,8 @@
         <div id="winner-tiles" class="tiles" role="group" aria-labelledby="log-title" aria-describedby="tie-hint"></div>
         <p id="tie-hint" class="tie-hint">A tie? Tap everyone who won.</p>
         <div id="ending-tiles" class="endings" role="group" aria-label="Or it ended another way"></div>
-        <div class="extras"><button id="open-order" class="link" type="button">Add 2nd, 3rd…</button><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button></div>
-        <fieldset id="order" class="scores" hidden><legend>Who came next?</legend><div id="order-rows"></div></fieldset>
+        <button id="open-scores" class="link" type="button">Add scores</button>
         <fieldset id="scores" class="scores" hidden><legend>Scores</legend><div id="score-rows"></div></fieldset>
-        <div id="note-box" class="note-box" hidden><label for="note">What happened?</label><textarea id="note" maxlength="500" rows="3" placeholder="Everyone ganged up on Sam"></textarea></div>
         <label for="date">Played on</label>
         <input id="date" type="date" aria-describedby="log-error">
       </div>
@@ -156,10 +142,9 @@
   </dialog>
 
   <dialog id="play" class="card" aria-labelledby="play-title">
-    <h2><button id="play-title" class="title-link" type="button"></button></h2>
+    <h2 id="play-title"></h2>
     <p id="play-date"></p>
     <ul id="play-players" class="play-players"></ul>
-    <p id="play-note" class="play-note"></p>
     <p id="play-error" class="error" role="alert"></p>
     <div id="play-actions" class="actions"><button id="play-close" class="button" type="button">Done</button><button id="play-edit" class="link" type="button">Change this game</button><button id="play-remove" class="link" type="button">Remove this game</button></div>
     <div id="play-confirm" class="actions" hidden><p>Remove it for everyone? This can’t be undone.</p><button id="play-remove-yes" class="button danger" type="button">Yes, remove it</button><button id="play-remove-no" class="link" type="button">Keep it</button></div>
@@ -168,24 +153,9 @@
   <dialog id="players" class="card" aria-labelledby="players-title">
     <div id="players-all">
       <h2 id="players-title" tabindex="-1">Players</h2>
-      <p>Tap someone to see how they do.</p>
+      <p>Tap someone to change their name, or if they’re on the list twice.</p>
       <ul id="player-list" class="player-list"></ul>
       <div class="actions"><button id="players-close" class="button" type="button">Done</button></div>
-    </div>
-    <div id="player-page" hidden>
-      <div class="player-head"><span id="player-piece"></span><div><h2 id="player-name-title" tabindex="-1"></h2><p id="player-wins"></p><p id="player-average"></p></div></div>
-      <h3 id="web-title">Wins by type of game</h3>
-      <div id="web"></div>
-      <section id="progress" hidden>
-        <h3>Getting better?</h3>
-        <div class="progress-choices">
-          <select id="progress-game" aria-label="Game"></select>
-          <select id="progress-by" aria-label="Show"><option value="place">by place</option><option value="score">by points</option></select>
-        </div>
-        <div id="progress-chart"></div>
-        <p id="progress-note" class="progress-note" aria-live="polite"></p>
-      </section>
-      <div class="actions"><button id="player-close" class="button" type="button">Done</button><button id="player-edit" class="link" type="button">Change name or merge</button><button id="player-others" class="link" type="button">All players</button></div>
     </div>
     <form id="player-form" novalidate hidden>
       <h2 id="player-title" tabindex="-1"></h2>
@@ -201,46 +171,6 @@
       <p id="merge-error" class="error" role="alert"></p>
       <div class="actions"><button id="merge-yes" class="button" type="button">Yes, same person</button><button id="merge-no" class="link" type="button">No, go back</button></div>
     </div>
-  </dialog>
-
-  <dialog id="games" class="card" aria-labelledby="games-title">
-    <div id="games-all">
-      <h2 id="games-title" tabindex="-1">Games</h2>
-      <ul id="game-list" class="player-list game-list"></ul>
-      <div class="actions"><button id="games-close" class="button" type="button">Done</button></div>
-    </div>
-    <div id="game-page" hidden>
-      <h2 id="game-title" tabindex="-1"></h2>
-      <p id="game-plays"></p>
-      <p id="game-tags" class="tags"></p>
-      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link" type="button"></button></div>
-    </div>
-    <form id="tag-form" novalidate hidden>
-      <h2 id="tag-title" tabindex="-1"></h2>
-      <p>This counts for every time you’ve played it.</p>
-      <div id="game-tag-picker" class="tag-picker">
-        <div class="chips" role="group" aria-labelledby="tag-title"></div>
-        <label for="game-tag">Another type</label>
-        <div class="add-row"><input id="game-tag" maxlength="24" autocomplete="off" enterkeyhint="done" aria-describedby="tag-error"><button class="button quiet" type="button">Add</button></div>
-      </div>
-      <p id="tag-error" class="error" role="alert"></p>
-      <div class="actions"><button id="tag-save" class="button" type="submit">Save types</button><button id="tag-back" class="link" type="button">Back</button></div>
-    </form>
-  </dialog>
-
-  <dialog id="rivals" class="card" aria-labelledby="rivals-title">
-    <h2 id="rivals-title" tabindex="-1">Rivals</h2>
-    <p id="rivals-period"></p>
-    <div class="duel">
-      <div><span id="duel-piece-0"></span><select id="duel-0" aria-label="First player"></select></div>
-      <strong id="duel-score"></strong>
-      <div><span id="duel-piece-1"></span><select id="duel-1" aria-label="Second player"></select></div>
-    </div>
-    <p id="duel-words" class="duel-words" aria-live="polite"></p>
-    <div class="grid-head"><h3 id="grid-title">Who beats who</h3><select id="rivals-by" aria-label="Compare"><option value="wins">by wins</option><option value="place">by place</option></select></div>
-    <div class="grid-scroll"><table id="rival-grid" class="rival-grid" aria-labelledby="grid-title"></table></div>
-    <p id="grid-hint" class="grid-hint"></p>
-    <div class="actions"><button id="rivals-close" class="button" type="button">Done</button></div>
   </dialog>
 
   <dialog id="picker" class="card" aria-labelledby="picker-title">

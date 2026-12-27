@@ -91,7 +91,7 @@ test('sending the same game again updates it in place instead of adding a copy',
   const group = await newGroup();
   const chess = { id: 'a1'.repeat(12), game: 'Chess', date: '2026-02-28', players: ['Alex', 'Sam'], winner: 'Sam' };
   const { winner, ...rest } = chess;
-  const saved = { ...rest, winners: ['Sam'], team: '', scores: [], places: [], note: '' };
+  const saved = { ...rest, winners: ['Sam'], team: '', scores: [] };
   assert.deepEqual((await request(`${group}/plays`, 'POST', chess)).data, saved);
   const { data: azul } = await request(`${group}/plays`, 'POST', { ...chess, id: undefined, game: 'Azul' });
   assert.equal((await request(`${group}/plays`, 'POST', { ...chess, winner: 'Alex' })).status, 201);
@@ -180,11 +180,11 @@ test('renaming works for a player with hundreds of games', async () => {
 test('a logged game can be changed, with the same checks as a new one', async () => {
   const group = await newGroup();
   const plays = `${group}/plays`;
-  const chess = { game: 'Chess', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'], team: '', scores: [], places: [], note: '' };
+  const chess = { game: 'Chess', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'], team: '', scores: [] };
   const { data: first } = await request(plays, 'POST', chess);
   const { data: second } = await request(plays, 'POST', chess);
 
-  const fixed = { game: 'Azul', date: '2026-02-27', players: ['Alex', 'Kim'], winners: ['Alex', 'Kim'], team: '', scores: [30, 30], places: [], note: '' };
+  const fixed = { game: 'Azul', date: '2026-02-27', players: ['Alex', 'Kim'], winners: ['Alex', 'Kim'], team: '', scores: [30, 30] };
   const changed = await request(`${plays}/${first.id}`, 'PUT', fixed);
   assert.equal(changed.status, 200);
   assert.deepEqual(changed.data, { id: first.id, ...fixed });
@@ -208,60 +208,9 @@ test('games logged before ties and scores still show correctly', async () => {
     `INSERT INTO plays (group_id, id, details) VALUES ${row('a1'.repeat(12), 'Sam')}, ${row('b2'.repeat(12), '')}`], { ...options, stdio: 'pipe' });
   await start();
   assert.deepEqual((await request(group)).data.plays, [
-    { id: 'a1'.repeat(12), ...old, winners: ['Sam'], team: '', scores: [], places: [], note: '' },
-    { id: 'b2'.repeat(12), ...old, winners: [], team: '', scores: [], places: [], note: '' },
+    { id: 'a1'.repeat(12), ...old, winners: ['Sam'], team: '', scores: [] },
+    { id: 'b2'.repeat(12), ...old, winners: [], team: '', scores: [] },
   ]);
-});
-
-test('tags belong to a game and can come with a new play or be changed later', async () => {
-  const group = await newGroup();
-  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
-  const games = async () => (await request(group)).data.games;
-  assert.deepEqual(await games(), []);
-  const { data: play } = await request(`${group}/plays`, 'POST', { ...azul, tags: [' Tiles ', 'tiles', 'Strategy', ''] });
-  assert.equal(play.tags, undefined); // They aren't part of the play.
-  assert.deepEqual(await games(), [{ name: 'azul', tags: ['Tiles', 'Strategy'] }]);
-  await request(`${group}/plays`, 'POST', { ...azul, game: 'AZUL' }); // Logging it again leaves them alone.
-  assert.deepEqual(await games(), [{ name: 'azul', tags: ['Tiles', 'Strategy'] }]);
-
-  const changed = await request(`${group}/tags`, 'PUT', { game: 'azul', tags: ['Abstract'] });
-  assert.equal(changed.status, 200);
-  assert.deepEqual(changed.data, (await request(group)).data);
-  assert.deepEqual(changed.data.games, [{ name: 'azul', tags: ['Abstract'] }]);
-  await request(`${group}/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan', tags: ['Trading'] });
-  assert.deepEqual(await games(), [{ name: 'azul', tags: ['Abstract'] }, { name: 'catan', tags: ['Trading'] }]);
-
-  for (const bad of [{ game: '', tags: [] }, { game: 'Azul' }, { game: 'Azul', tags: 'Party' }, { game: 'Azul', tags: [...'abcdefghi'] }]) {
-    assert.equal((await request(`${group}/tags`, 'PUT', bad)).status, 400, JSON.stringify(bad));
-  }
-  assert.equal((await request(`${group}/plays`, 'POST', { ...azul, tags: 'Party' })).status, 400);
-  assert.equal((await request(group)).data.plays.length, 2); // A bad request saves nothing.
-  assert.deepEqual((await request(await newGroup())).data.games, []);
-});
-
-test('a play can have a finishing order, with the winners in 1st', async () => {
-  const plays = `${await newGroup()}/plays`;
-  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };
-  const save = more => request(plays, 'POST', { ...azul, ...more });
-  assert.deepEqual((await save({ places: [3, 1, 2, 3] })).data.places, [3, 1, 2, 3]); // Alex and Lee tied.
-  assert.deepEqual((await save({ winners: ['Sam', 'Kim'], places: [2, 1, 1, 3] })).data.places, [3, 1, 1, 4]);
-  assert.deepEqual((await save({})).data.places, []);
-  for (const places of [[2, 1, 3], [1, 2, 3, 4], [2, 1, null, 3], [2, 1, 1, 3], [0, 1, 2, 3], 'first']) {
-    assert.equal((await save({ places })).status, 400, JSON.stringify(places));
-  }
-  assert.deepEqual((await save({ team: 'won', places: [1, 1, 1, 1] })).data.places, []);
-  assert.deepEqual((await save({ winners: [], places: [], note: '' })).data.places, []);
-});
-
-test('a play can have a note, which older pages leave alone', async () => {
-  const plays = `${await newGroup()}/plays`;
-  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
-  const { data: play } = await request(plays, 'POST', { ...azul, note: '  Alex dropped the bag.\nTwice. ' });
-  assert.equal(play.note, 'Alex dropped the bag.\nTwice.');
-  const put = async more => (await request(`${plays}/${play.id}`, 'PUT', { ...azul, ...more })).data.note;
-  assert.equal(await put({ date: '2026-02-27' }), play.note);
-  assert.equal(await put({ note: 'x'.repeat(600) }), 'x'.repeat(500));
-  assert.equal(await put({ note: '' }), '');
 });
 
 test('every file the page asks for is served', async () => {

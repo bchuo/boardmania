@@ -377,6 +377,8 @@ dialog::backdrop { background: #2b1740b3; }
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
 @media (max-width: 359px) {
+  .player-head { gap: 10px; }
+  .card .player-head h2 { font-size: 23px; }
   .duel-score { gap: 6px; }
   .duel-score strong { font-size: 26px; }
 }

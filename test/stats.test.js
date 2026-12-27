@@ -36,6 +36,16 @@ test('games nobody has played yet come last, and count once they are', () => {
   assert.deepEqual(stats.tagsInUse(group, stats.gamesOf(group)), ['War']);
 });
 
+test('owners are shown under the names people use now, players or not', () => {
+  const group = {
+    plays: [play('Azul', ['Sam', 'Kim'])], games: [],
+    owners: [{ game: 'azul', name: 'SAM' }, { game: 'azul', name: 'Lee' }, { game: 'root', name: 'Kim' }],
+  };
+  assert.deepEqual(stats.ownersOf(group, 'Azul'), ['Lee', 'Sam']);
+  assert.deepEqual(stats.ownersOf(group, 'Catan'), []);
+  assert.deepEqual(stats.ownersOf({ ...group, owners: undefined }, 'Azul'), []);
+});
+
 test('a misspelled name is told apart from another game', () => {
   for (const [a, b] of [['Wingspam', 'Wingspan'], ['Azull', 'Azul'], ['ticket-to-ride', 'Ticket to Ride']]) assert.ok(stats.alike(a, b), a);
   for (const [a, b] of [['Azul', 'Catan'], ['Go', 'Uno'], ['Catan', 'Catan Junior']]) assert.ok(!stats.alike(a, b), a);

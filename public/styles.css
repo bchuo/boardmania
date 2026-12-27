@@ -242,6 +242,8 @@ dialog::backdrop { background: #2b1740b3; }
 .card .add-row .button.quiet { min-height: 52px; background: var(--lilac); box-shadow: none; }
 .play-history { overflow-wrap: anywhere; margin-top: 16px; color: var(--soft); font-size: 15px; }
 .play-history:empty { display: none; }
+#game-owners:empty { display: none; }
+#owner-picker { margin-top: 14px; }
 #no-games { margin-top: 18px; }
 #games { margin-top: 16px; } /* So the stars stay put when a rating makes the page longer. */
 .watching-only #invite-words { margin-top: 8px; }

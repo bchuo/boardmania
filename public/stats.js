@@ -51,6 +51,12 @@ function isTagged(group, game, tag) {
   return tagsOf(group, game).some(other => same(other) === same(tag));
 }
 
+// Who owns a game, under the names people use now. An older server doesn't send any.
+function ownersOf(group, game) {
+  const players = new Map(standings(group.plays).map(({ name }) => [same(name), name]));
+  return (group.owners ?? []).filter(entry => entry.game === same(game)).map(({ name }) => players.get(same(name)) || name).sort((a, b) => a.localeCompare(b));
+}
+
 // The tags on these games, most used first. Without `games`, that's every game that was played.
 function tagsInUse(group, games = gamesPlayed(group.plays)) {
   const tags = new Map();

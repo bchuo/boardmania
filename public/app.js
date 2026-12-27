@@ -16,6 +16,8 @@ let openGame = ''; // the game whose page is open
 let savingStars = false; // whether a rating is on its way
 let openTags = []; // the types picked for it so far
 let addOpenTag = null; // adds a type that's still in the box
+let openOwners = { before: [], chosen: [] }; // its owners, and the people picked so far
+let addOpenOwner = null; // adds an owner who's still in the box
 let newLook = null; // the color and shape they're choosing
 let wontSay = false; // they closed the question about who they are
 let iAm = { me: '', guest: '' }; // who this phone belongs to, if the browser won't keep it
@@ -573,36 +575,40 @@ function fillTagPicker(box, chosen) {
   const tags = new Map();
   for (const tag of [...chosen, ...ours, ...STARTER_TAGS]) if (!tags.has(same(tag))) tags.set(same(tag), tag);
   const known = Math.max(chosen.length + ours.length, STARTER_TAGS.length);
+  return fillPicker(box, chosen, [...tags.values()].slice(0, known), 24);
+}
+
+// Shows options to tap, with a box to add another of up to `max` letters. `chosen` is changed as they tap.
+function fillPicker(box, chosen, shown, max) {
   const place = box.querySelector('.chips');
-  const draw = shown => place.replaceChildren(...shown.map(tag => {
-    const chip = element('button', '', tag);
+  const draw = () => place.replaceChildren(...shown.map(option => {
+    const chip = element('button', '', option);
     chip.type = 'button';
-    chip.setAttribute('aria-pressed', chosen.includes(tag));
+    chip.setAttribute('aria-pressed', chosen.includes(option));
     chip.addEventListener('click', () => {
-      if (chosen.includes(tag)) chosen.splice(chosen.indexOf(tag), 1);
-      else chosen.push(tag);
-      chip.setAttribute('aria-pressed', chosen.includes(tag));
+      if (chosen.includes(option)) chosen.splice(chosen.indexOf(option), 1);
+      else chosen.push(option);
+      chip.setAttribute('aria-pressed', chosen.includes(option));
     });
     return chip;
   }));
-  const shown = [...tags.values()].slice(0, known);
   const input = box.querySelector('input');
   const add = () => {
-    const typed = input.value.split(',').map(tag => tag.trim().slice(0, 24).trim()).filter(Boolean);
+    const typed = input.value.split(',').map(name => name.trim().slice(0, max).trim()).filter(Boolean);
     for (const name of typed) {
-      const tag = shown.find(other => same(other) === same(name)) || name;
-      if (!shown.includes(tag)) shown.push(tag);
-      if (!chosen.includes(tag)) chosen.push(tag);
+      const option = shown.find(other => same(other) === same(name)) || name;
+      if (!shown.includes(option)) shown.push(option);
+      if (!chosen.includes(option)) chosen.push(option);
     }
     input.value = '';
-    if (typed.length) draw(shown);
+    if (typed.length) draw();
     return typed.length > 0;
   };
   input.value = '';
   input.onkeydown = event => { if (event.key === 'Enter' && add()) event.preventDefault(); };
   box.querySelector('.add-row button').onclick = () => { add(); input.focus(); };
-  draw(shown);
-  return add; // Call it before saving, for a type they typed but didn't add.
+  draw();
+  return add; // Call it before saving, for one they typed but didn't add.
 }
 
 // ---------- Logging a game ----------
@@ -1154,6 +1160,8 @@ function renderGames() {
     const stars = plays && averageStars(ratingsOf(group, name));
     const more = [stars && `★ ${stars.toFixed(1)}`, ...tags].filter(Boolean);
     if (more.length) words.append(element('small', '', more.join(', ')));
+    const owners = ownersOf(group, name);
+    if (owners.length) words.append(element('small', '', ownedBy(owners)));
     const champions = championsOf(group.plays, name).map(champion => spelled.get(same(champion.name)));
     const mark = champions.length === 1 ? piece(champions[0], 'on') : die(champions.length > 1);
     if (champions.length) {
@@ -1168,6 +1176,8 @@ function renderGames() {
   }));
   $('#game-list').children[focused]?.firstChild.focus();
 }
+
+const ownedBy = owners => `Owned by ${list(owners)}`;
 
 function showGames() {
   $('#add-game-name').value = '';
@@ -1188,6 +1198,7 @@ function showGame(name) {
   $('#game-retag').textContent = tags.length ? 'Change its types' : 'Say what type of game it is';
   $('#game-error').textContent = '';
   release($('#game-remove'));
+  renderOwners();
   renderChampion();
   renderStars();
   showPart('#game-page', '#game-title');
@@ -1197,6 +1208,12 @@ function renderGamePlays({ plays, last }) {
   $('#game-plays').textContent = plays ? `${count(plays, 'play')}. Last played: ${dayName(last)}.` : 'Not played yet.';
   $('#game-stars').hidden = !plays; // You can't like it before you've tried it.
   $('#game-remove').hidden = plays > 0;
+}
+
+function renderOwners() {
+  const owners = ownersOf(group, openGame);
+  $('#game-owners').textContent = owners.length ? `${ownedBy(owners)}.` : '';
+  $('#game-reown').textContent = owners.length ? 'Change who owns it' : 'Say who owns it';
 }
 
 async function addGame() {
@@ -1316,6 +1333,7 @@ function refreshGames() {
   if ($('#game-page').hidden) return;
   const game = gamesOf(group).find(({ name }) => same(name) === same(openGame));
   if (game) renderGamePlays(game);
+  renderOwners();
   renderChampion();
   renderStars();
 }
@@ -1335,6 +1353,29 @@ async function saveTags() {
   const tags = openTags;
   await saveToGroup('tags', 'PUT', { game, tags });
   if (openTags === tags && $('#games').open && !$('#tag-form').hidden) showGame(game);
+}
+
+// Anyone in the group can own a game, and so can someone who hasn't played yet.
+function editOwners() {
+  const before = ownersOf(group, openGame);
+  const names = new Map();
+  for (const name of [...before, ...regulars(), ...(group.owners ?? []).map(owner => owner.name)]) if (!names.has(same(name))) names.set(same(name), name);
+  openOwners = { before, chosen: [...before] };
+  addOpenOwner = fillPicker($('#owner-picker'), openOwners.chosen, [...names.values()], 40);
+  release($('#owner-save'));
+  $('#owner-title').textContent = `Who owns ${openGame}?`;
+  $('#owner-error').textContent = '';
+  showPart('#owner-form', '#owner-title');
+}
+
+async function saveOwners() {
+  addOpenOwner();
+  const game = openGame;
+  const owners = openOwners;
+  const add = owners.chosen.filter(name => !owners.before.includes(name));
+  const remove = owners.before.filter(name => !owners.chosen.includes(name));
+  if (add.length || remove.length) await saveToGroup('owners', 'PUT', { game, add, remove });
+  if (openOwners === owners && $('#games').open && !$('#owner-form').hidden) showGame(game);
 }
 
 // ---------- Players ----------
@@ -2068,6 +2109,12 @@ $('#open-games').addEventListener('click', showGames);
 $('#games-close').addEventListener('click', () => $('#games').close());
 $('#game-back').addEventListener('click', showGames);
 $('#game-retag').addEventListener('click', editTags);
+$('#game-reown').addEventListener('click', editOwners);
+$('#owner-back').addEventListener('click', () => showGame(openGame));
+$('#owner-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#owner-save'), saveOwners, problemIn('#owner-error'));
+});
 $('#game-remove').addEventListener('click', event => busy(event.currentTarget, removeGame, problemIn('#game-error')));
 $('#add-game-form').addEventListener('submit', event => {
   event.preventDefault();

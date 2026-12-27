@@ -111,11 +111,12 @@ async function findGroup(db, key) {
 // because that may be the same thing.
 async function readGroup(db, { id, name, canEdit, viewKey }) {
   const plays = await readPlays(db, id);
-  const [games, pieces, ratings, changes] = await db.batch([
+  const [games, pieces, ratings, changes, owners] = await db.batch([
     db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
     db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
     db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
+    db.prepare('SELECT game, name FROM owners WHERE group_id = ? ORDER BY game, player').bind(id),
   ]);
   return {
     name,
@@ -127,6 +128,7 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     pieces: pieces.results,
     ratings: ratings.results,
     changes: changes.results,
+    owners: owners.results,
   };
 }
 
@@ -156,12 +158,17 @@ async function renamePlayer(db, groupId, plays, from, to) {
     FROM json_each(?) AS change WHERE plays.group_id = ? AND plays.id = json_extract(change.value, '$.id')`)
     .bind(JSON.stringify(changes), groupId);
   const changed = db.prepare('UPDATE changes SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase());
-  if (sameName(from, to)) return db.batch([games, changed]);
+  // What they own moves along too. If both had the same game, the one they become owns it.
+  const owned = [
+    db.prepare('UPDATE OR IGNORE owners SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase()),
+    ...(sameName(from, to) ? [] : [db.prepare('DELETE FROM owners WHERE group_id = ? AND player = ?').bind(groupId, from.toLowerCase())]),
+  ];
+  if (sameName(from, to)) return db.batch([games, changed, ...owned]);
   // Their piece and ratings move along, unless the person they become already has their own.
   const names = [from.toLowerCase(), to.toLowerCase()];
   // If nobody has that name now, what an earlier player left under it gives way.
   const clash = plays.some(play => playedIn(play, to)) ? 'IGNORE' : 'REPLACE';
-  await db.batch([games, changed, ...['pieces', 'ratings'].flatMap(table => [
+  await db.batch([games, changed, ...owned, ...['pieces', 'ratings'].flatMap(table => [
     db.prepare(`UPDATE OR ${clash} ${table} SET player = ? WHERE group_id = ? AND player = ?`).bind(names[1], groupId, names[0]),
     db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(groupId, names[0]),
   ])]);
@@ -182,7 +189,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -221,9 +228,12 @@ async function handle(request, db) {
       db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, match[2]),
       ...(corrected ? [db.prepare(`UPDATE OR ${clash} ratings SET game = ? WHERE group_id = ? AND game = ?`).bind(details.game.toLowerCase(), id, before.game.toLowerCase())] : []),
     ];
-    // The page says when the old name was only a typo. Then its place on the list moves along too.
+    // The page says when the old name was only a typo. Then its place on the list and its owners move along too.
     if (corrected && body.misspelled === true && await db.prepare('SELECT 1 FROM games WHERE group_id = ? AND name_key = ? AND name IS NOT NULL').bind(id, before.game.toLowerCase()).first()) {
-      updates.push(listGame(db, id, details.game), unlistGame(db, id, before.game));
+      const names = [details.game.toLowerCase(), before.game.toLowerCase()];
+      updates.push(listGame(db, id, details.game), unlistGame(db, id, before.game),
+        db.prepare('UPDATE OR IGNORE owners SET game = ? WHERE group_id = ? AND game = ?').bind(names[0], id, names[1]),
+        db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ?').bind(id, names[1]));
     }
     // Saving without changing anything, or again after a lost reply, isn't worth a mention.
     const same = Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
@@ -251,6 +261,20 @@ async function handle(request, db) {
     const game = text((await readBody(request))?.game, 80);
     if (!game) return send(400, { error: 'Enter the name of a game.' });
     await unlistGame(db, id, game).run();
+    return send(200, await readGroup(db, group));
+  }
+  // Says who owns a game, or doesn't any more. Only what changed is sent, so two friends can do this at once.
+  if (method === 'PUT' && url.pathname.endsWith('/owners')) {
+    const body = await readBody(request);
+    const game = text(body?.game, 80);
+    const [add, remove] = [body?.add ?? [], body?.remove ?? []].map(names => Array.isArray(names) && names.map(name => text(name, 40)).filter(Boolean));
+    if (!game || !add || !remove || add.length > 20 || remove.length > 20) return send(400, { error: 'Invalid request.' });
+    if (add.length || remove.length) await db.batch([
+      // A game that someone owns stays on the list, even if its plays are removed.
+      ...(add.length ? [listGame(db, id, game)] : []),
+      ...remove.map(name => db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ? AND player = ?').bind(id, game.toLowerCase(), name.toLowerCase())),
+      ...add.map(name => db.prepare('INSERT INTO owners (group_id, game, player, name) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, game, player) DO NOTHING').bind(id, game.toLowerCase(), name.toLowerCase(), name)),
+    ]);
     return send(200, await readGroup(db, group));
   }
   if (method === 'PUT' && url.pathname.endsWith('/piece')) {

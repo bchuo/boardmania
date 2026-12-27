@@ -239,6 +239,7 @@
     <div id="game-page" hidden>
       <h2 id="game-title" tabindex="-1"></h2>
       <p id="game-plays"></p>
+      <p id="game-owners"></p>
       <p id="game-tags" class="tags"></p>
       <div id="game-champion" class="champion">
         <span id="champion-pieces"></span>
@@ -252,7 +253,7 @@
         <ul id="all-stars" class="all-stars"></ul>
       </div>
       <p id="game-error" class="error" role="alert"></p>
-      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link edits" type="button"></button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
+      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link edits" type="button"></button><button id="game-reown" class="link edits" type="button"></button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
     </div>
     <form id="tag-form" novalidate hidden>
       <h2 id="tag-title" tabindex="-1"></h2>
@@ -264,6 +265,17 @@
       </div>
       <p id="tag-error" class="error" role="alert"></p>
       <div class="actions"><button id="tag-save" class="button" type="submit">Save types</button><button id="tag-back" class="link" type="button">Back</button></div>
+    </form>
+    <form id="owner-form" novalidate hidden>
+      <h2 id="owner-title" tabindex="-1"></h2>
+      <p>Tap everyone who has a copy.</p>
+      <div id="owner-picker">
+        <div class="chips" role="group" aria-labelledby="owner-title"></div>
+        <label for="owner-name">Someone else</label>
+        <div class="add-row"><input id="owner-name" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Their name" aria-describedby="owner-error"><button class="button quiet" type="button">Add</button></div>
+      </div>
+      <p id="owner-error" class="error" role="alert"></p>
+      <div class="actions"><button id="owner-save" class="button" type="submit">Save owners</button><button id="owner-back" class="link" type="button">Back</button></div>
     </form>
   </dialog>
 

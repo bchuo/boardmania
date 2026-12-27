@@ -289,6 +289,47 @@ test('a game can be on the list before it is played, and come off again', async 
   assert.deepEqual((await request(await newGroup())).data.games, []);
 });
 
+test('a game can have several owners, who keep it through a new name', async () => {
+  const group = await newGroup();
+  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
+  const set = (game, add, remove) => request(`${group}/owners`, 'PUT', { game, add, remove });
+  const owners = async () => (await request(group)).data.owners.map(({ game, name }) => `${game}: ${name}`);
+  assert.deepEqual(await owners(), []);
+  const { data: play } = await request(`${group}/plays`, 'POST', azul);
+  const saved = await set('Azul', ['Sam', 'Lee', 'sam']); // Lee hasn't played yet.
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, (await request(group)).data);
+  assert.deepEqual(await owners(), ['azul: Lee', 'azul: Sam']);
+  assert.equal(saved.data.games[0].listed, 'Azul'); // So it stays when its last play is removed.
+  await set('Root', ['Alex']);
+  await set('Azul', ['Alex'], ['LEE']);
+  assert.deepEqual(await owners(), ['azul: Alex', 'azul: Sam', 'root: Alex']);
+
+  const rename = (from, to, merge) => request(`${group}/rename-player`, 'POST', { from, to, merge });
+  await rename('Sam', 'SAM');
+  assert.deepEqual(await owners(), ['azul: Alex', 'azul: SAM', 'root: Alex']);
+  await rename('SAM', 'Samuel');
+  assert.deepEqual(await owners(), ['azul: Alex', 'azul: Samuel', 'root: Alex']);
+  await request(`${group}/plays`, 'POST', { ...azul, players: ['Alexandra'], winners: [] });
+  await set('Azul', ['Alexandra']);
+  assert.equal((await rename('Alex', 'Alexandra', true)).status, 200);
+  assert.deepEqual(await owners(), ['azul: Alexandra', 'azul: Samuel', 'root: Alexandra']);
+
+  // A misspelled game takes its owners along.
+  const { data: wing } = await request(`${group}/plays`, 'POST', { ...azul, game: 'Wingspam' });
+  await set('Wingspam', ['Kim']);
+  await request(`${group}/plays/${wing.id}`, 'PUT', { ...azul, game: 'Wingspan', misspelled: true });
+  assert.deepEqual((await owners()).at(-1), 'wingspan: Kim');
+  assert.equal((await owners()).length, 4);
+
+  assert.equal((await set('Azul')).status, 200);
+  for (const bad of [{}, { game: 'Azul', add: 'Sam' }, { game: 'Azul', remove: 7 }, { game: 'Azul', add: Array(21).fill('Sam') }]) {
+    assert.equal((await request(`${group}/owners`, 'PUT', bad)).status, 400, JSON.stringify(bad));
+  }
+  assert.ok((await request(group)).data.plays.some(({ id }) => id === play.id));
+  assert.deepEqual((await request(await newGroup())).data.owners, []);
+});
+
 test('a play can have a finishing order, with the winners in 1st', async () => {
   const plays = `${await newGroup()}/plays`;
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };
@@ -440,7 +481,7 @@ test('a view-only link shows everything and changes nothing', async () => {
     ['/plays', 'POST', azul], [`/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan' }], [`/plays/${play.id}`, 'DELETE'],
     ['/tags', 'PUT', { game: 'Azul', tags: ['Tiles'] }], ['/piece', 'PUT', { name: 'Sam', color: 1, shape: 5 }],
     ['/rating', 'PUT', { name: 'Sam', game: 'Azul', stars: 5 }], ['/rename-player', 'POST', { from: 'Sam', to: 'Samuel' }], ['/new-link', 'POST', { key: 'c3'.repeat(24) }],
-    ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }],
+    ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }], ['/owners', 'PUT', { game: 'Azul', add: ['Sam'] }],
   ]) assert.equal((await request(view + path, method, body)).status, 403, `${method} ${path}`);
   assert.deepEqual((await request(`/api/groups/${made.id}`)).data, full);
 });

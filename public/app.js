@@ -1903,11 +1903,7 @@ async function saveGame() {
       renderRace();
       renderNights();
     }
-    onTable = gamesOnTheTable();
-    if (onTable.some(game => same(game) === same(from))) {
-      onTable = onTable.map(game => (same(game) === same(from) ? to : game));
-      rememberTable();
-    }
+    renameOnTable(from, to);
   }
   if (isFilling(form)) showGame(to);
   toast(to === from ? `${to} is up to date.` : `${from} is now ${to}.`);
@@ -2536,6 +2532,15 @@ function savedTable() {
 
 function rememberTable() {
   try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), games: onTable, here: broughtBy, last: lastPlay() })); } catch { /* Private browsing: they'll tap them again next time. */ }
+}
+
+// The rest stays as it was saved, so who was here isn't mistaken for who's here now.
+function renameOnTable(from, to) {
+  const swap = games => games.map(game => (same(game) === same(from) ? to : game));
+  onTable = swap(onTable);
+  const saved = savedTable();
+  if (!saved.games.length) return;
+  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), ...saved, games: swap(saved.games) })); } catch { /* The same as in rememberTable. */ }
 }
 
 const lastPlay = () => group.plays.at(-1)?.id ?? '';

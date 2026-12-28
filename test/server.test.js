@@ -528,6 +528,26 @@ test('a play can have a note, which older pages leave alone', async () => {
   assert.equal(await put({ note: '' }), '');
 });
 
+test('what happened can be changed on its own, and the rest of the game stays', async () => {
+  const group = await newGroup();
+  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'], scores: [20, 35], note: 'Close!' };
+  const { data: play } = await request(`${group}/plays`, 'POST', { ...azul, by: 'Alex' });
+  const { data: other } = await request(`${group}/plays`, 'POST', azul);
+  const write = (note, by = 'Sam') => request(`${group}/plays/${play.id}`, 'PATCH', { note, by });
+  const first = await write('  Alex dropped the bag.\nTwice. ');
+  assert.equal(first.status, 200);
+  assert.deepEqual(first.data, { ...play, note: 'Alex dropped the bag.\nTwice.' });
+  assert.deepEqual(first.changes.map(({ kind, name }) => `${kind} ${name}`), ['logged Alex', 'changed Sam']);
+  assert.equal((await write('Alex dropped the bag.\nTwice.')).changes.length, 2); // Saved again after a lost reply.
+  assert.deepEqual((await request(group)).data.plays, [first.data, other]);
+  assert.equal((await write('x'.repeat(600))).data.note, 'x'.repeat(500));
+  assert.equal((await write('')).data.note, '');
+  for (const bad of [undefined, null, 5]) assert.equal((await write(bad)).status, 400);
+  assert.equal((await request(`${await newGroup()}/plays/${play.id}`, 'PATCH', { note: 'Hi' })).status, 404); // Not from another group.
+  await request(`${group}/plays/${play.id}`, 'DELETE');
+  assert.equal((await write('Hi')).status, 404);
+});
+
 test('a player can choose a piece nobody else has, and keeps it through a new name', async () => {
   const group = await newGroup();
   await request(`${group}/plays`, 'POST', { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] });
@@ -645,7 +665,7 @@ test('a view-only link shows everything and changes nothing', async () => {
   assert.deepEqual(seen, { ...rest, canEdit: false });
   assert.ok(!JSON.stringify(seen).includes(made.id)); // Nothing in there gives the other link away.
   for (const [path, method, body] of [
-    ['/plays', 'POST', azul], [`/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan' }], [`/plays/${play.id}`, 'DELETE'],
+    ['/plays', 'POST', azul], [`/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan' }], [`/plays/${play.id}`, 'PATCH', { note: 'Hi' }], [`/plays/${play.id}`, 'DELETE'],
     ['/tags', 'PUT', { game: 'Azul', tags: ['Tiles'] }], ['/piece', 'PUT', { name: 'Sam', color: 1, shape: 5 }],
     ['/rating', 'PUT', { name: 'Sam', game: 'Azul', stars: 5 }], ['/rename-player', 'POST', { from: 'Sam', to: 'Samuel' }], ['/new-link', 'POST', { key: 'c3'.repeat(24) }],
     ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }], ['/owners', 'PUT', { game: 'Azul', add: ['Sam'] }],

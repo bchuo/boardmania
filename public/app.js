@@ -11,6 +11,7 @@ let wholeRace = false;
 let nightsShown = NIGHTS_AT_A_TIME;
 let draft = null;
 let openPlay = null;
+const unsavedNotes = new Map(); // game id -> what they were writing about it when they closed it, and the note it started from
 let openPlayer = null; // the player whose page is open
 let openGame = ''; // the game whose page is open
 let savingStars = false; // whether a rating is on its way
@@ -887,8 +888,7 @@ function renderPlayerTiles() {
 const chosenPlayers = () => draft.names.filter(name => draft.playing.has(same(name)));
 
 // This game's players first, because one of them is probably holding the phone.
-function peopleHere() {
-  const players = chosenPlayers();
+function peopleHere(players = chosenPlayers()) {
   return [...players, ...regulars().filter(name => !players.some(player => same(player) === same(name)))];
 }
 
@@ -1107,8 +1107,7 @@ function showPlay(play) {
     item.append(button);
     return item;
   }));
-  $('#play-note').hidden = !play.note;
-  $('#play-note').textContent = play.note;
+  showPlayNote();
   $('#play-history').replaceChildren(...(group.changes ?? []).filter(change => change.play === play.id).map(({ kind, name, at }) => {
     const when = new Date(at);
     const words = `${kind === 'logged' ? 'Logged' : 'Changed'} ${name ? `by ${name}, ` : ''}${onDay(localDate(when))} at ${when.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`;
@@ -1118,8 +1117,88 @@ function showPlay(play) {
   askToRemove(false);
   release($('#play-remove-yes'));
   release($('#play-edit'));
-  $('#play').showModal();
+  release($('#play-note-save'));
+  if (!$('#play').open) $('#play').showModal();
   $('#play-heading').focus();
+}
+
+// What they were writing, unless a friend has changed the note since.
+function unsavedNote({ id, note = '' }) {
+  const unsaved = unsavedNotes.get(id);
+  return unsaved?.from === note ? unsaved.text : undefined;
+}
+
+// Shows what happened, with a button to change it.
+function showPlayNote() {
+  const { note } = openPlay;
+  $('#play-note-form').hidden = true;
+  $('#play-note').hidden = !note;
+  $('#play-note').textContent = note;
+  $('#play-note-edit').hidden = false;
+  $('#play-note-edit').textContent = unsavedNote(openPlay) !== undefined ? 'Finish what you were writing' : note ? 'Edit what happened' : 'Add what happened';
+  $('#play-history').hidden = $('#play-actions').hidden = false;
+}
+
+function editPlayNote() {
+  const shown = openPlay;
+  const box = $('#play-note-text');
+  const fill = () => { box.value = unsavedNote(openPlay) ?? openPlay.note ?? ''; };
+  fill();
+  $('#play-note-error').textContent = '';
+  $('#play-note').hidden = $('#play-note-edit').hidden = $('#play-history').hidden = $('#play-actions').hidden = true;
+  $('#play-note-form').hidden = false;
+  box.focus(); // Straight away, because iPhones only open the keyboard during the tap.
+  box.setSelectionRange(box.value.length, box.value.length);
+  // A friend may have changed it since this page loaded, so start from the latest if it arrives before they type.
+  catchUp().then(() => {
+    const latest = group?.plays.find(({ id }) => id === shown.id);
+    if (openPlay !== shown || !latest || $('#play-note-form').hidden || unsavedNotes.has(shown.id) || latest.note === shown.note) return;
+    openPlay = latest;
+    fill();
+  });
+}
+
+function keepUnsavedNote() {
+  $('#play-note-error').textContent = '';
+  const { id, note: from = '' } = openPlay;
+  const { value } = $('#play-note-text');
+  if (value === from) unsavedNotes.delete(id);
+  else unsavedNotes.set(id, { from, text: value });
+}
+
+async function savePlayNote() {
+  const id = groupId;
+  const play = openPlay;
+  const note = $('#play-note-text').value.trim().slice(0, 500).trim();
+  const stillOpen = () => openPlay === play && $('#play').open && !$('#play-note-form').hidden;
+  const done = () => {
+    unsavedNotes.delete(play.id);
+    if (stillOpen()) showPlay(group.plays.find(entry => entry.id === play.id));
+    toast(note ? 'Your note is saved.' : 'The note is gone.');
+  };
+  if (note === (play.note ?? '')) {
+    unsavedNotes.delete(play.id);
+    showPlayNote();
+    return $('#play-note-edit').focus();
+  }
+  const by = await sign(peopleHere(play.players));
+  if (!stillOpen() || !isOpen(id)) return; // They left while it was asking.
+  try {
+    const { changes, ...saved } = await request(`/api/groups/${encodeURIComponent(groupId)}/plays/${play.id}`, 'PATCH', { note, by });
+    if (!isOpen(id) || !group) return;
+    setPlays(group.plays.map(entry => (entry.id === play.id ? saved : entry)), changes);
+  } catch (error) {
+    // The reply may be all that got lost, or a friend removed the game, so look before saying anything.
+    const current = await catchUp();
+    if (!isOpen(id) || !group) return;
+    const entry = group.plays.find(({ id: playId }) => playId === play.id);
+    if (current && !entry) {
+      if (stillOpen()) $('#play').close();
+      return toast(`${play.game} was removed by a friend, so it can’t be changed.`);
+    }
+    if (!current || entry.note !== note) throw error;
+  }
+  done();
 }
 
 async function editPlay() {
@@ -2314,6 +2393,19 @@ $('#play-edit').addEventListener('click', event => busy(event.currentTarget, edi
 $('#play-remove').addEventListener('click', () => { askToRemove(true); $('#play-remove-no').focus(); });
 $('#play-remove-no').addEventListener('click', () => { askToRemove(false); $('#play-remove').focus(); });
 $('#play-remove-yes').addEventListener('click', event => busy(event.currentTarget, removePlay, error => { $('#play-error').textContent = error.message; }));
+
+$('#play-note-edit').addEventListener('click', editPlayNote);
+$('#play-note-text').addEventListener('input', keepUnsavedNote);
+$('#play-note-cancel').addEventListener('click', () => {
+  unsavedNotes.delete(openPlay.id);
+  release($('#play-note-save'));
+  showPlayNote();
+  $('#play-note-edit').focus();
+});
+$('#play-note-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#play-note-save'), savePlayNote, problemIn('#play-note-error'));
+});
 
 $('#play-title').addEventListener('click', () => { $('#play').close(); showGame(openPlay.game); });
 

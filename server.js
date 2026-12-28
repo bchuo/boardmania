@@ -307,6 +307,23 @@ async function handle(request, db) {
     if (tags) await saveTags(db, id, details.game, tags, { onlyIfNone: true }).run();
     return send(200, { ...withPlaces({ id: match[2], ...details }), changes: saved.at(-1).results });
   }
+  // Changes only what happened, so whatever a friend is changing about the game at the same moment stays.
+  if (method === 'PATCH' && match[2]) {
+    const body = await readBody(request);
+    if (typeof body?.note !== 'string') return send(400, { error: 'Invalid request.' });
+    const find = async () => (await readPlays(db, id)).find(play => play.id === match[2]);
+    const note = text(body.note, 500);
+    const before = await find();
+    if (!before) return send(404, { error: 'Play not found.' });
+    const [{ meta }, ...rest] = await db.batch([
+      db.prepare("UPDATE plays SET details = json_set(details, '$.note', ?) WHERE group_id = ? AND id = ?").bind(note, id, match[2]),
+      ...(note === before.note ? [] : [noteChange(db, id, match[2], 'changed', body)]),
+      changesOf(db, id, match[2]),
+    ]);
+    const play = meta.changes && await find();
+    if (!play) return send(404, { error: 'Play not found.' });
+    return send(200, { ...withPlaces(play), changes: rest.at(-1).results });
+  }
   if (method === 'PUT' && url.pathname.endsWith('/tags')) {
     const body = await readBody(request);
     const game = text(body?.game, 80);

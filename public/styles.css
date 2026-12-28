@@ -224,6 +224,7 @@ dialog::backdrop { background: #2b1740b3; }
 .close svg { stroke: var(--ink); }
 .card > p, .card h2 + p { margin-top: 8px; }
 .card input { margin-top: 16px; background-color: #f3eeff; }
+.card textarea { margin-top: 6px; background-color: #f3eeff; }
 .play-players { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
 .play-players button { display: grid; align-content: start; justify-items: center; max-width: min(100%, 170px); padding: 0; border: 0; border-radius: 12px; background: none; font-weight: 800; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .play-players em { color: var(--soft); font-size: 15px; font-style: normal; font-weight: 700; }
@@ -244,6 +245,9 @@ dialog::backdrop { background: #2b1740b3; }
 .card .chips button { min-height: 44px; border-radius: 13px; background: var(--lilac); box-shadow: none; font-size: 17px; }
 .card .chips button[aria-pressed='true'] { background: var(--table); }
 .card .play-note { margin-top: 18px; padding: 14px 16px; border-radius: 16px; background: #f3eeff; overflow-wrap: anywhere; white-space: pre-line; }
+#play-note-edit { margin: 8px 0 0 -4px; } /* Lines up with the note. */
+.play-note-form { margin-top: 18px; }
+.play-note-form .actions { margin-top: 16px; }
 #picker-chips, #me-chips { margin-top: 18px; }
 .picked { text-align: center; }
 .picked .die { width: 84px; height: 91px; }

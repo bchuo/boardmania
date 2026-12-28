@@ -176,6 +176,13 @@
     <p id="play-date"></p>
     <ul id="play-players" class="play-players"></ul>
     <p id="play-note" class="play-note"></p>
+    <button id="play-note-edit" class="link edits" type="button"></button>
+    <form id="play-note-form" class="play-note-form" novalidate hidden>
+      <label for="play-note-text">What happened?</label>
+      <textarea id="play-note-text" maxlength="500" rows="5" aria-describedby="play-note-error"></textarea>
+      <p id="play-note-error" class="error" role="alert"></p>
+      <div class="actions"><button id="play-note-save" class="button" type="submit">Save</button><button id="play-note-cancel" class="link" type="button">Cancel</button></div>
+    </form>
     <ul id="play-history" class="play-history"></ul>
     <p id="play-error" class="error" role="alert"></p>
     <div id="play-actions" class="actions edits"><button id="play-edit" class="link edits" type="button">Change this game</button><button id="play-remove" class="link edits" type="button">Remove this game</button></div>

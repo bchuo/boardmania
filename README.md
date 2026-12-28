@@ -9,7 +9,7 @@ A mobile-friendly website for keeping score of game night. Start a group, share 
 - **Rivals:** compare two players, or see how often everyone beats everyone else. Follows the same period, type and game as the race.
 - **Pick a game:** tap the games you have with you and the die chooses one.
 - **Recap:** a few awards for any period, like most improved and biggest rivalry, to send to your friends.
-- **Game nights:** every game by date. Tap one to see who played, who logged or changed it, to change it, or to remove it.
+- **Game nights:** every game by date. Tap one to see who played and who logged or changed it, to write or edit what happened, to change anything else about it, or to remove it.
 
 ## Run locally
 

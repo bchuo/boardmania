@@ -312,16 +312,19 @@ dialog::backdrop { background: #2b1740b3; }
 .duel-words { margin-top: 14px; }
 .grid-head { display: flex; align-items: end; justify-content: space-between; gap: 12px; margin-top: 24px; }
 .grid-head h3 { margin: 0 0 10px; }
-.grid-scroll { margin: 10px -22px 0; padding: 0 22px 4px 0; overflow-x: auto; }
-.rival-grid { border-spacing: 4px; }
-.rival-grid th[scope=row] { position: sticky; z-index: 1; left: 0; min-width: 112px; max-width: 124px; padding: 0 6px 0 18px; background: var(--paper); font-size: 15px; font-weight: 800; line-height: 1.15; text-align: left; overflow-wrap: break-word; }
+.grid-scroll { container-type: inline-size; margin: 10px -22px 0; padding: 0 12px 4px 0; overflow-x: auto; }
+/* Names take only the room they need and the squares share the rest. It scrolls sideways only when there are too many people to fit. */
+.rival-grid { --names: clamp(78px, 100cqw - var(--people) * 45px, 136px); display: grid; grid-template-columns: fit-content(var(--names)) repeat(var(--people), minmax(max(26px, var(--longest) * 5.8px), 1fr)); gap: 4px 3px; min-width: max-content; }
+.rival-grid tbody, .rival-grid tr { display: contents; }
+.rival-grid th[scope=row] { position: sticky; z-index: 1; left: 0; display: flex; align-items: center; padding: 0 5px 0 22px; background: var(--paper); font-size: 14px; font-weight: 800; line-height: 1.15; text-align: left; overflow-wrap: anywhere; box-shadow: 0 3px var(--paper), 0 -3px var(--paper); }
+.rival-grid th { padding: 0; }
 .rival-grid th .piece { width: 24px; height: 42px; margin: 0 auto; }
 .rival-grid td { padding: 0; }
 .rival-grid td:empty { background: #f7f4fd; border-radius: 10px; }
 .rival-grid tr:first-child td:empty { position: sticky; z-index: 1; left: 0; border-radius: 0; background: var(--paper); } /* Covers the pieces that scroll past. */
-.rival-grid button { width: 100%; min-width: 48px; height: 44px; padding: 0 5px; border: 0; border-radius: 10px; background: var(--lilac); font-weight: 800; white-space: nowrap; }
+.rival-grid button { display: block; width: 100%; height: 44px; padding: 0; border: 0; border-radius: 10px; background: var(--lilac); font-size: clamp(10px, ((100cqw - var(--names)) / var(--people) - 7px) / var(--longest) / .57, 16px); font-weight: 800; white-space: nowrap; }
 .rival-grid .ahead { background: var(--table); }
-.rival-grid [aria-pressed='true'] { box-shadow: inset 0 0 0 3px var(--ink); }
+.rival-grid [aria-pressed='true'] { box-shadow: 0 0 0 3px var(--ink); } /* Around the square, so it never covers a number. */
 .grid-hint { margin-top: 8px; color: var(--soft); font-size: 15px; }
 #recap-period { margin: 12px 0; }
 .recap .custom-period { margin: 0 0 12px; }

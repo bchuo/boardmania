@@ -127,6 +127,9 @@ test('a game can end in a tie, a team win or loss, or no winner, with optional s
   assert.deepEqual([tie.data.winners, tie.data.team, tie.data.scores], [['Alex', 'Sam'], '', [40, 40, -2.5]]);
   const won = (await log({ team: 'won' })).data;
   assert.deepEqual([won.winners, won.team], [['Alex', 'Sam', 'Kim'], 'won']);
+  const side = (await log({ team: 'side', winners: ['Kim', 'Alex'], scores: [5, 7, 4] })).data;
+  assert.deepEqual([side.winners, side.team, side.places], [['Kim', 'Alex'], 'side', []]);
+  assert.equal((await log({ team: 'side', winners: ['Kim', 'Alex', 'Sam'] })).data.team, 'won'); // Nobody was left to beat.
   const lost = (await log({ team: 'lost', winners: ['Sam'] })).data;
   assert.deepEqual([lost.winners, lost.team], [[], 'lost']);
   const nobody = (await log({ winners: [], scores: [null, null, null] })).data;
@@ -135,6 +138,7 @@ test('a game can end in a tie, a team win or loss, or no winner, with optional s
 
   for (const bad of [
     { winners: ['Lee'] }, { winners: ['Sam', 'Sam'] }, { team: 'drew' }, { team: 1 },
+    { team: 'side', winners: ['Sam'] }, { team: 'side', winners: [] }, { team: 'side', winners: ['Sam', 'Lee'] },
     { scores: [1, 2] }, { scores: ['1', 2, 3] }, { scores: [1e10, 2, 3] }, { scores: 'high' },
   ]) assert.equal((await log(bad)).status, 400, JSON.stringify(bad));
 });

@@ -459,6 +459,7 @@ function summary(play) {
   if (team === 'won') return `${list(players)} won together`;
   const others = players.filter(name => !wonBy(play, name));
   if (winners.length === 1) return `${winners[0]} beat ${list(others)}`;
+  if (team === 'side') return `${list(winners)} won as a team, ahead of ${list(others)}`;
   return others.length ? `${list(winners)} tied, ahead of ${list(others)}` : `${list(winners)} tied`;
 }
 
@@ -725,6 +726,7 @@ function startLog(game = '') {
     playing: tonight(),
     winners: new Set(),
     ending: '', // or 'won', 'lost' or 'nobody', when it didn't come down to who won
+    joint: '', // or 'tie' or 'side', once they say how several people won
     scores: new Map(), // lower-case name -> what they typed
     note: '',
   };
@@ -763,11 +765,12 @@ function startEdit(play) {
     fresh: false,
     names: [...play.players, ...regulars().filter(name => !played.has(same(name)))],
     playing: played,
-    winners: new Set(play.team ? [] : play.winners.map(same)),
-    ending: play.team || (play.winners.length ? '' : 'nobody'),
+    winners: new Set(play.team === 'won' ? [] : play.winners.map(same)),
+    ending: play.team === 'side' ? '' : play.team || (play.winners.length ? '' : 'nobody'),
+    joint: play.team === 'side' ? 'side' : play.winners.length > 1 && !play.team ? 'tie' : '',
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
     note: play.note ?? '',
-    resultBefore: resultOf(play.players, play.winners, play.scores),
+    resultBefore: resultOf(play.players, play.winners, play.scores, play.team),
   };
   openLog(play.date);
 }
@@ -908,7 +911,7 @@ function renderWinnerTiles() {
     else draft.winners.delete(same(name));
     draft.ending = '';
     uncheck(endingTiles);
-    showPlacesHint();
+    showJoint();
   }));
   const endings = alone ? { lost: 'The game won', nobody: 'Just for fun' } : { won: 'We all won', lost: 'We all lost', nobody: 'Nobody won' };
   const endingTiles = Object.entries(endings).map(([ending, words]) => {
@@ -916,14 +919,14 @@ function renderWinnerTiles() {
       draft.winners.clear();
       draft.ending = checked ? ending : '';
       uncheck([...winnerTiles, ...endingTiles.filter(other => other !== node)]);
-      showPlacesHint();
+      showJoint();
     });
     return node;
   });
   $('#winner-tiles').replaceChildren(...winnerTiles);
   $('#ending-tiles').replaceChildren(...endingTiles);
   $('#tie-hint').hidden = alone;
-  showPlacesHint();
+  showJoint();
   $('#score-rows').replaceChildren(...players.map(name => {
     const label = element('label', '', name);
     const input = element('input');
@@ -939,27 +942,60 @@ function renderWinnerTiles() {
   }));
 }
 
+// How several people won: 'tie', 'side' for a team, or '' if they haven't said. If they won this game as a team last time,
+// they probably did again.
+function jointWin() {
+  if (draft.winners.size < 2) return '';
+  const last = group?.plays.findLast(({ game, team, winners }) => same(game) === same(draft.game) && winners.length > 1 && team !== 'won');
+  return draft.joint || (last?.team === 'side' ? 'side' : '');
+}
+
+// With several winners, asks how they won. That takes the place of the other endings.
+function showJoint() {
+  const several = draft.winners.size > 1;
+  $('#tie-hint').textContent = several ? 'Did they tie, or win as a team?' : 'More than one winner? Tap them all.';
+  $('#joint-tiles').hidden = !several;
+  $('#ending-tiles').hidden = several;
+  $('#joint-tiles').replaceChildren(...Object.entries({ tie: 'They tied', side: 'They won as a team' }).map(([joint, words]) => {
+    const node = tile(words, null, jointWin() === joint, () => {
+      draft.joint = joint;
+      showPlacesHint();
+    });
+    Object.assign(node.firstChild, { type: 'radio', name: 'joint' });
+    return node;
+  }));
+  showPlacesHint();
+}
+
 // Everyone who didn't win, when somebody did.
 const runnersUp = () => (draft.winners.size ? chosenPlayers().filter(name => !draft.winners.has(same(name))) : []);
 
 // Says what the scores are good for, when there is a 2nd and 3rd to work out.
 function showPlacesHint() {
-  $('#places-hint').hidden = runnersUp().length < 2;
+  $('#places-hint').hidden = runnersUp().length < 2 || jointWin() === 'side';
 }
 
 // One score per player, or null for those without one.
 const draftScores = players => players.map(name => (draft.scores.get(same(name)) ? Number(draft.scores.get(same(name))) : null));
 
 // Who won and with what scores, to tell whether an edit changed either.
-const resultOf = (players, winners, scores) => JSON.stringify(players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort());
+const resultOf = (players, winners, scores, team) => JSON.stringify([team, ...players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort()]);
 
 // What's wrong if someone has more points than a winner, or ''. A game saved like that can still get a new note or date.
+// A team wins with its points together, so nobody on it needs the most.
 function scoreProblem(players) {
+  if (jointWin() === 'side') return '';
   const winners = players.filter(name => draft.winners.has(same(name)));
   const scores = draftScores(players);
   const best = outscored(players, winners, scores);
-  if (!best.length || resultOf(players, winners, scores) === draft.resultBefore) return '';
+  if (!best.length || resultOf(players, winners, scores, '') === draft.resultBefore) return '';
   return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the most points. Change who won, or fix the scores.`;
+}
+
+// How the server keeps an ending. A winning team with everyone in it beat the game.
+function teamResult(players) {
+  if (jointWin() === 'side') return draft.winners.size === players.length ? 'won' : 'side';
+  return draft.ending === 'nobody' ? '' : draft.ending;
 }
 
 function uncheck(tiles) {
@@ -993,6 +1029,7 @@ function addPlayers() {
 function cheer({ game, players, winners, team }) {
   if (team === 'lost') return `${game} won this time. Rematch?`;
   if (team === 'won' && players.length > 1) return `You beat ${game} together!`;
+  if (team === 'side') return winners.length > 3 ? `A team of ${winners.length} wins ${game}!` : `${list(winners)} win ${game} as a team!`;
   if (winners.length > 3) return `A ${winners.length}-way tie at ${game}!`;
   if (winners.length > 1) return `${list(winners)} tie at ${game}!`;
   return winners.length ? `${winners[0]} wins ${game}!` : `${game} is in the books.`;
@@ -1016,6 +1053,7 @@ async function nextStep() {
     goToStep(3);
   } else {
     if (!draft.winners.size && !draft.ending) return logError('Tap who won, or how it ended.');
+    if (draft.winners.size > 1 && !jointWin()) return logError('Did they tie, or win as a team? Tap one.');
     const badScore = [...$('#score-rows').querySelectorAll('input')].find(input => !input.validity.valid);
     if (badScore) { logError('Scores need to be numbers.'); badScore.focus(); return; }
     const problem = scoreProblem(chosenPlayers());
@@ -1032,7 +1070,7 @@ async function nextStep() {
       date: $('#date').value,
       players,
       winners: players.filter(name => draft.winners.has(same(name))),
-      team: draft.ending === 'nobody' ? '' : draft.ending,
+      team: teamResult(players),
       scores: draftScores(players),
       note: $('#note').value.trim().slice(0, 500),
     };
@@ -1092,7 +1130,7 @@ async function nextStep() {
 function showPlay(play) {
   openPlay = play;
   $('#play-title').textContent = play.game;
-  $('#play-date').textContent = dayName(play.date);
+  $('#play-date').textContent = `${dayName(play.date)}${play.team === 'side' ? ' · Won as a team' : ''}`;
   const finish = play.players.map((name, index) => ({ name, index, place: placeOf(play, name) })).sort((a, b) => a.place - b.place); // Without an order they stay as logged.
   $('#play-players').replaceChildren(...finish.map(({ name, index, place }) => {
     const won = wonBy(play, name);

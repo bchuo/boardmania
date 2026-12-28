@@ -194,6 +194,18 @@ test('the last to win a game holds its title, and a tie shares it', () => {
   assert.deepEqual(stats.championsOf([on('2026-01-01', ['Sam'], 1)], 'Azul'), []);
 });
 
+test('a winning team gets its wins, and leaves the title alone', () => {
+  const plays = [
+    play('Codenames', ['Alex', 'Sam'], 1, { date: '2026-01-01' }),
+    play('Codenames', ['Sam', 'Priya', 'Alex', 'Jo'], 2, { date: '2026-01-02', team: 'side' }),
+  ];
+  assert.deepEqual(stats.championsOf(plays, 'Codenames').map(({ name }) => name), ['Alex']);
+  assert.deepEqual(stats.standings(plays).map(({ name, wins }) => [name, wins]), [['Alex', 1], ['Sam', 1], ['Priya', 1], ['Jo', 0]]);
+  assert.deepEqual(stats.streaksOf(plays, 'Priya'), { current: 1, best: 1 });
+  assert.deepEqual(stats.headToHead(plays, 'Sam', 'Alex').wins, [1, 1]);
+  assert.deepEqual(stats.headToHead(plays, 'Sam', 'Priya').wins, [0, 0]);
+});
+
 test('a recap only gives awards somebody earned', () => {
   const group = { ratings: [{ game: 'azul', player: 'sam', stars: 5 }, { game: 'azul', player: 'kim', stars: 4 }] };
   const on = (day, players, more = {}) => play('Azul', players, 1, { date: `2026-01-0${day}`, places: [1, 2, 3], note: '', ...more });

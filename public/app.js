@@ -1824,9 +1824,15 @@ function renderRivals() {
     : `${a} and ${b} haven’t played together.`;
 
   const names = standings(plays).map(({ name }) => name);
-  const head = element('tr');
-  head.append(element('td'), ...names.map(name => {
-    const cell = element('th');
+  // The roles are spelled out because Safari can forget them when a table is laid out as a grid.
+  const gridPart = (tag, role, text) => {
+    const node = element(tag, '', text);
+    node.setAttribute('role', role);
+    return node;
+  };
+  const head = gridPart('tr', 'row');
+  head.append(gridPart('td', 'cell'), ...names.map(name => {
+    const cell = gridPart('th', 'columnheader');
     cell.scope = 'col';
     cell.setAttribute('aria-label', name);
     cell.append(piece(name));
@@ -1837,12 +1843,16 @@ function renderRivals() {
     const { together: games, wins: [won, lost] } = headToHead(plays, row, column, by);
     if (games) met.set(row, new Map(met.get(row)).set(column, [won, lost])).set(column, new Map(met.get(column)).set(row, [lost, won]));
   }));
+  // The text shrinks to fit the number of people and the longest result, such as 10–12.
+  const longest = Math.max(3, ...[...met.values()].flatMap(results => [...results.values()].map(result => result.join('–').length)));
+  $('#rival-grid').style.setProperty('--people', names.length);
+  $('#rival-grid').style.setProperty('--longest', longest);
   $('#rival-grid').replaceChildren(head, ...names.map(row => {
-    const line = element('tr');
-    const label = element('th', '', row);
+    const line = gridPart('tr', 'row');
+    const label = gridPart('th', 'rowheader', row);
     label.scope = 'row';
     line.append(label, ...names.map(column => {
-      const cell = element('td');
+      const cell = gridPart('td', 'cell');
       const result = met.get(row)?.get(column);
       if (!result) return cell;
       const [won, lost] = result;

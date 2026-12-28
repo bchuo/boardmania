@@ -756,6 +756,7 @@ function startEdit(play) {
     ending: play.team || (play.winners.length ? '' : 'nobody'),
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
     note: play.note ?? '',
+    resultBefore: resultOf(play.players, play.winners, play.scores),
   };
   openLog(play.date);
 }
@@ -938,6 +939,18 @@ function showPlacesHint() {
 // One score per player, or null for those without one.
 const draftScores = players => players.map(name => (draft.scores.get(same(name)) ? Number(draft.scores.get(same(name))) : null));
 
+// Who won and with what scores, to tell whether an edit changed either.
+const resultOf = (players, winners, scores) => JSON.stringify(players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort());
+
+// What's wrong if someone has more points than a winner, or ''. A game saved like that can still get a new note or date.
+function scoreProblem(players) {
+  const winners = players.filter(name => draft.winners.has(same(name)));
+  const scores = draftScores(players);
+  const best = outscored(players, winners, scores);
+  if (!best.length || resultOf(players, winners, scores) === draft.resultBefore) return '';
+  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the most points. Change who won, or fix the scores.`;
+}
+
 function uncheck(tiles) {
   for (const node of tiles) node.querySelector('input').checked = false;
 }
@@ -992,6 +1005,8 @@ async function nextStep() {
     if (!draft.winners.size && !draft.ending) return logError('Tap who won, or how it ended.');
     const badScore = [...$('#score-rows').querySelectorAll('input')].find(input => !input.validity.valid);
     if (badScore) { logError('Scores need to be numbers.'); badScore.focus(); return; }
+    const problem = scoreProblem(chosenPlayers());
+    if (problem) return logError(problem);
     if (!$('#date').value) return logError('Pick the day you played.');
     const id = groupId;
     const saving = draft;
@@ -1330,6 +1345,54 @@ function refreshGames() {
   renderOwners();
   renderChampion();
   renderStars();
+}
+
+function editGameName() {
+  release($('#rename-save'));
+  $('#rename-title').textContent = `Change the name of ${openGame}`;
+  $('#rename-name').value = openGame;
+  $('#rename-error').textContent = '';
+  showPart('#rename-form', '#rename-title');
+}
+
+async function saveGameName() {
+  const id = groupId;
+  const from = openGame;
+  const to = $('#rename-name').value.trim();
+  $('#rename-error').textContent = '';
+  if (!to) throw new Error('Enter the name of a game.');
+  if (to === from) return showGame(from);
+  const known = name => gamesOf(group).some(game => game.name === name);
+  const taken = same(to) !== same(from) && gamesOf(group).find(({ name }) => same(name) === same(to));
+  if (taken) throw new Error(`You already have ${taken.name}. Pick another name.`);
+  const filtered = same($('#game-filter').value) === same(from);
+  const stillOpen = () => openGame === from && $('#games').open && !$('#rename-form').hidden;
+  try {
+    await saveToGroup('rename-game', 'POST', { from, to });
+  } catch (error) {
+    // The reply may be all that got lost, or a friend was quicker, so look before saying anything.
+    const current = await catchUp();
+    if (!isOpen(id) || !group) return;
+    if (!current || known(from) || !known(to)) {
+      if (stillOpen()) throw error;
+      toast(`${from} may not have been changed to ${to}.`);
+      return;
+    }
+  }
+  if (!isOpen(id) || !group) return;
+  // What they had picked by its old name is still picked.
+  if (filtered && !$('#game-filter').value) {
+    $('#game-filter').value = to;
+    renderRace();
+    renderNights();
+  }
+  onTable = gamesOnTheTable();
+  if (onTable.some(game => same(game) === same(from))) {
+    onTable = onTable.map(game => (same(game) === same(from) ? to : game));
+    rememberTable();
+  }
+  if (stillOpen()) showGame(to);
+  toast(`${from} is now ${to}.`);
 }
 
 function editTags() {
@@ -2123,6 +2186,12 @@ $('#games-close').addEventListener('click', () => $('#games').close());
 $('#game-back').addEventListener('click', showGames);
 $('#game-retag').addEventListener('click', editTags);
 $('#game-reown').addEventListener('click', editOwners);
+$('#game-rename').addEventListener('click', editGameName);
+$('#rename-back').addEventListener('click', () => showGame(openGame));
+$('#rename-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#rename-save'), saveGameName, problemIn('#rename-error'));
+});
 $('#owner-back').addEventListener('click', () => showGame(openGame));
 $('#owner-form').addEventListener('submit', event => {
   event.preventDefault();

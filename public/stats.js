@@ -150,6 +150,15 @@ function ordinal(place) {
   return `${place}${['th', 'st', 'nd', 'rd'][place] || 'th'}`;
 }
 
+// Who has the most points, if that's more than one of the winners has. Winners without a score aren't checked, and
+// someone can share the top score without winning, because of tiebreakers.
+function outscored(players, winners, scores) {
+  const won = new Set(winners.map(same));
+  const top = Math.max(...scores.filter(score => score !== null));
+  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] < top);
+  return beaten ? players.filter((name, index) => scores[index] === top) : [];
+}
+
 // Where someone finished, or null if nobody can tell. The server works places out from the scores.
 function placeOf(play, name) {
   return play.places?.[play.players.findIndex(player => same(player) === same(name))] ?? null;

@@ -89,7 +89,8 @@ function toast(message) {
   box.textContent = message;
   box.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove('on'), 3500);
+  // Long enough to read out loud.
+  toastTimer = setTimeout(() => box.classList.remove('on'), Math.max(3500, 2000 + message.length * 80));
 }
 
 async function request(url, method = 'GET', body) {
@@ -1026,7 +1027,14 @@ function addPlayers() {
   return typed.length > 0;
 }
 
-function cheer({ game, players, winners, team }) {
+// What to say after a game: who won, and the biggest thing that changed.
+function cheer(play) {
+  const words = result(play);
+  const change = play.winners.length > 3 ? '' : whatChanged(group.plays, play);
+  return change ? `${words.slice(0, -1)} ${change}!` : words;
+}
+
+function result({ game, players, winners, team }) {
   if (team === 'lost') return `${game} won this time. Rematch?`;
   if (team === 'won' && players.length > 1) return `You beat ${game} together!`;
   if (team === 'side') return winners.length > 3 ? `A team of ${winners.length} wins ${game}!` : `${list(winners)} win ${game} as a team!`;

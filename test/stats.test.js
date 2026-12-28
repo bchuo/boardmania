@@ -206,6 +206,43 @@ test('a winning team gets its wins, and leaves the title alone', () => {
   assert.deepEqual(stats.headToHead(plays, 'Sam', 'Priya').wins, [0, 0]);
 });
 
+test('a win says the one biggest thing it changed, and only what’s still true', () => {
+  let made = 0;
+  const on = (day, players, winners = 1, more = {}) => play('Azul', players, winners, { id: String(made++), date: `2026-01-${String(day).padStart(2, '0')}`, ...more });
+  const said = (earlier, latest) => stats.whatChanged([...earlier, latest], latest);
+
+  // Titles
+  const sams = [on(1, ['Sam', 'Alex'])];
+  assert.equal(said([], on(1, ['Sam', 'Alex'])), ''); // Nobody had it before.
+  assert.equal(said(sams, on(2, ['sam', 'Alex'])), '');
+  assert.equal(said(sams, on(2, ['Alex', 'Kim'])), 'and takes the title from Sam');
+  assert.equal(said(sams, on(2, ['Alex', 'Kim'], 1, { game: 'Root' })), '');
+  assert.equal(said(sams, on(2, ['Alex', 'Kim', 'Lee'], 2)), 'and take the title from Sam');
+  assert.equal(said(sams, on(2, ['Alex', 'Sam'], 2)), 'and now share the title');
+  assert.equal(said([on(1, ['Sam', 'Alex'], 2)], on(2, ['Sam', 'Alex'])), 'and has the title alone now');
+  assert.equal(said([on(3, ['Sam', 'Alex'])], on(2, ['Alex', 'Sam'])), ''); // Sam won it back since.
+  assert.equal(said(sams, on(1, ['Alex', 'Sam'])), 'and takes the title from Sam'); // Later that day.
+  assert.equal(said(sams, on(2, ['Alex'])), '');
+  assert.equal(said(sams, on(2, ['Alex', 'Kim', 'Sam'], 2, { team: 'side' })), '');
+  assert.equal(said(sams, on(2, ['Alex', 'Sam'], 2, { team: 'won' })), '');
+  assert.equal(said(sams, on(2, ['Alex', 'Sam'], 0)), '');
+
+  // Leads, once both have won a few
+  const level = [on(1, ['Sam', 'Alex']), on(2, ['Alex', 'Sam']), on(3, ['Sam', 'Alex']), on(4, ['Alex', 'Sam'])];
+  assert.equal(said(level, on(5, ['Sam', 'Alex'])), 'and now leads Alex 3–2');
+  assert.equal(said(level, on(1, ['Sam', 'Alex'])), 'and now leads Alex 3–2'); // True whenever it was.
+  assert.equal(said(level.slice(0, 2), on(5, ['Alex', 'Sam'])), ''); // 2–1 is too early.
+  assert.equal(said([...level, on(5, ['Sam', 'Alex'])], on(6, ['Sam', 'Alex'])), ''); // Already ahead.
+
+  // Streaks, which come before the rest
+  const streak = [1, 2, 3, 4].map(day => on(day, ['Priya', 'Sam', 'Alex']));
+  assert.equal(said(streak, on(5, ['Sam', 'Priya'])), 'and ends Priya’s streak of 4');
+  assert.equal(said(streak, on(5, ['Sam', 'Alex', 'Priya'], 2, { team: 'side' })), 'and end Priya’s streak of 4');
+  assert.equal(said(streak, on(5, ['Sam', 'Priya'], 2)), 'and now share the title'); // Priya won too.
+  assert.equal(said(streak, on(2, ['Sam', 'Priya'])), ''); // Priya has won since.
+  assert.equal(said(streak.slice(0, 2), on(5, ['Sam', 'Priya'])), 'and takes the title from Priya'); // Two isn't a streak yet.
+});
+
 test('a recap only gives awards somebody earned', () => {
   const group = { ratings: [{ game: 'azul', player: 'sam', stars: 5 }, { game: 'azul', player: 'kim', stars: 4 }] };
   const on = (day, players, more = {}) => play('Azul', players, 1, { date: `2026-01-0${day}`, places: [1, 2, 3], note: '', ...more });

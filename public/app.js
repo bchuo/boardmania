@@ -1392,6 +1392,54 @@ function refreshGames() {
   renderStars();
 }
 
+function editGameName() {
+  release($('#rename-save'));
+  $('#rename-title').textContent = `Change the name of ${openGame}`;
+  $('#rename-name').value = openGame;
+  $('#rename-error').textContent = '';
+  showPart('#rename-form', '#rename-title');
+}
+
+async function saveGameName() {
+  const id = groupId;
+  const from = openGame;
+  const to = $('#rename-name').value.trim();
+  $('#rename-error').textContent = '';
+  if (!to) throw new Error('Enter the name of a game.');
+  if (to === from) return showGame(from);
+  const known = name => gamesOf(group).some(game => game.name === name);
+  const taken = same(to) !== same(from) && gamesOf(group).find(({ name }) => same(name) === same(to));
+  if (taken) throw new Error(`You already have ${taken.name}. Pick another name.`);
+  const filtered = same($('#game-filter').value) === same(from);
+  const stillOpen = () => openGame === from && $('#games').open && !$('#rename-form').hidden;
+  try {
+    await saveToGroup('rename-game', 'POST', { from, to });
+  } catch (error) {
+    // The reply may be all that got lost, or a friend was quicker, so look before saying anything.
+    const current = await catchUp();
+    if (!isOpen(id) || !group) return;
+    if (!current || known(from) || !known(to)) {
+      if (stillOpen()) throw error;
+      toast(`${from} may not have been changed to ${to}.`);
+      return;
+    }
+  }
+  if (!isOpen(id) || !group) return;
+  // What they had picked by its old name is still picked.
+  if (filtered && !$('#game-filter').value) {
+    $('#game-filter').value = to;
+    renderRace();
+    renderNights();
+  }
+  onTable = gamesOnTheTable();
+  if (onTable.some(game => same(game) === same(from))) {
+    onTable = onTable.map(game => (same(game) === same(from) ? to : game));
+    rememberTable();
+  }
+  if (stillOpen()) showGame(to);
+  toast(`${from} is now ${to}.`);
+}
+
 function editTags() {
   openTags = [...tagsOf(group, openGame)];
   addOpenTag = fillTagPicker($('#game-tag-picker'), openTags);
@@ -2184,6 +2232,12 @@ $('#games-close').addEventListener('click', () => $('#games').close());
 $('#game-back').addEventListener('click', showGames);
 $('#game-retag').addEventListener('click', editTags);
 $('#game-reown').addEventListener('click', editOwners);
+$('#game-rename').addEventListener('click', editGameName);
+$('#rename-back').addEventListener('click', () => showGame(openGame));
+$('#rename-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#rename-save'), saveGameName, problemIn('#rename-error'));
+});
 $('#owner-back').addEventListener('click', () => showGame(openGame));
 $('#owner-form').addEventListener('submit', event => {
   event.preventDefault();

@@ -343,6 +343,58 @@ test('a game can have several owners, who keep it through a new name', async () 
   assert.deepEqual((await request(await newGroup())).data.owners, []);
 });
 
+test('renaming a game updates every play, and everything else about it follows', async () => {
+  const group = await newGroup();
+  const other = await newGroup();
+  const play = { game: 'Catan', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'], scores: [7, 10.5], note: 'Close!' };
+  const rename = (from, to) => request(`${group}/rename-game`, 'POST', { from, to });
+  const read = async () => (await request(group)).data;
+  await request(`${other}/plays`, 'POST', play);
+  await request(`${group}/plays`, 'POST', { ...play, tags: ['Strategy'] });
+  await request(`${group}/plays`, 'POST', { ...play, game: 'CATAN' });
+  await request(`${group}/plays`, 'POST', { ...play, game: 'Azul' });
+  await request(`${group}/rating`, 'PUT', { game: 'Catan', name: 'Sam', stars: 4 });
+  await request(`${group}/owners`, 'PUT', { game: 'Catan', add: ['Alex'] });
+  const start = await read();
+
+  // Another game's name is refused, and nothing changes.
+  const taken = await rename('Catan', 'AZUL');
+  assert.equal(taken.status, 409);
+  assert.match(taken.data.error, /already have AZUL/);
+  assert.equal((await rename('Root', 'Everdell')).status, 404);
+  assert.equal((await rename('Catan', ' ')).status, 400);
+  assert.deepEqual(await read(), start);
+
+  const saved = await rename('catan', 'Die Siedler: “Ö”');
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, await read());
+  assert.deepEqual(saved.data.plays, start.plays.map(entry => (entry.game === 'Azul' ? entry : { ...entry, game: 'Die Siedler: “Ö”' })));
+  assert.deepEqual(saved.data.games, [{ name: 'die siedler: “ö”', tags: ['Strategy'], listed: 'Die Siedler: “Ö”' }]);
+  assert.deepEqual(saved.data.ratings, [{ game: 'die siedler: “ö”', player: 'sam', stars: 4 }]);
+  assert.deepEqual(saved.data.owners, [{ game: 'die siedler: “ö”', name: 'Alex' }]);
+  assert.equal((await request(other)).data.plays[0].game, 'Catan');
+
+  // Only the capitals, which JavaScript and the database don't lower the same way.
+  const capitals = (await rename('die siedler: “ö”', 'DIE SIEDLER: “Ö”')).data;
+  assert.equal(capitals.plays[0].game, 'DIE SIEDLER: “Ö”');
+  assert.equal(capitals.games[0].listed, 'DIE SIEDLER: “Ö”');
+  assert.equal(capitals.ratings.length + capitals.owners.length, 2);
+
+  // A game nobody has played can be renamed, and its new name is then taken.
+  await request(`${group}/add-game`, 'POST', { game: 'Rot' });
+  assert.ok((await rename('Rot', 'Root')).data.games.some(({ listed }) => listed === 'Root'));
+  assert.equal((await rename('Azul', 'root')).status, 409);
+
+  // Types left behind by a game that's gone fill a gap, but don't replace any.
+  await request(`${group}/tags`, 'PUT', { game: 'Everdell', tags: ['Cards'] });
+  assert.deepEqual((await rename('Root', 'Everdell')).data.games.find(({ name }) => name === 'everdell'), { name: 'everdell', tags: ['Cards'], listed: 'Everdell' });
+  await request(`${group}/tags`, 'PUT', { game: 'Chess', tags: ['Party'] });
+  assert.deepEqual((await rename('Everdell', 'Chess')).data.games.find(({ name }) => name === 'chess').tags, ['Cards']);
+
+  const { data: { viewKey } } = await request(group);
+  assert.equal((await request(`/api/groups/${viewKey}/rename-game`, 'POST', { from: 'Azul', to: 'Azul 2' })).status, 403);
+});
+
 test('a play can have a finishing order, with the winners in 1st', async () => {
   const plays = `${await newGroup()}/plays`;
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };

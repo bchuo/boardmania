@@ -94,7 +94,8 @@ async function request(url, method = 'GET', body) {
   let response;
   let data;
   try {
-    response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...phoneHeader(url) }, body: body && JSON.stringify(body) });
+    const photo = body instanceof Blob;
+    response = await fetch(url, { method, headers: { 'Content-Type': photo ? 'image/jpeg' : 'application/json', ...phoneHeader(url) }, body: photo ? body : body && JSON.stringify(body) });
     data = await response.json();
   } catch {
     throw new Error('Can’t reach Boardmania. Check your connection and try again.');
@@ -126,6 +127,52 @@ function showPart(part, heading) {
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   $(heading).focus();
+  asSaved.set(dialog, filledIn(dialog));
+}
+
+// ---------- Tapping outside a pop-up ----------
+
+const asSaved = new WeakMap(); // pop-up -> what its form had in it when it opened
+
+// Everything in the form on screen that only counts once it's saved, to tell whether they changed anything.
+function filledIn(dialog) {
+  if (dialog.id === 'log') {
+    const { game, tags, fresh, playing, winners, ending, joint, scores, scoring } = draft;
+    return JSON.stringify([$('#game').value.trim() || game, tags, fresh ? [] : [...playing].sort(), [...winners].sort(), ending, joint, scoring,
+      [...scores].filter(([, score]) => score).sort(), $('#log-tag').value, $('#new-player').value, $('#note').value, $('#date').value, draft.photos.map(({ id }) => id)]);
+  }
+  const boxes = [...dialog.querySelectorAll('form :is(input, textarea, [aria-pressed]):not([data-kept] *)')].filter(node => node.offsetParent);
+  return JSON.stringify(boxes.map(node => {
+    if (node.matches('[aria-pressed]')) return node.textContent + node.getAttribute('aria-pressed');
+    return node.matches('[type=radio], [type=checkbox]') ? node.checked : node.value;
+  }));
+}
+
+function unsaved(dialog) {
+  const nameTyped = dialog.id === 'players' && !$('#piece-form').hidden && $('#player-name').value !== openPlayer.name; // It waits behind the piece.
+  return nameTyped || filledIn(dialog) !== (asSaved.get(dialog) ?? '[]');
+}
+
+// Goes back to the screen underneath, but asks first if that would lose something.
+function tapOutside(dialog) {
+  if (!unsaved(dialog)) return dialog.close();
+  if ([...running.keys()].some(button => dialog.contains(button))) return; // It's being saved right now.
+  $('#leave-yes').onclick = () => { $('#leave').close(); dialog.close(); };
+  $('#leave').showModal();
+  $('#leave-title').focus();
+}
+
+// Both ends of the tap have to be outside, so selecting text past the edge doesn't count.
+for (const dialog of document.querySelectorAll('dialog')) {
+  let outside = false;
+  dialog.addEventListener('pointerdown', ({ target, clientX, clientY }) => {
+    const box = dialog.getBoundingClientRect();
+    outside = target === dialog && (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom);
+  });
+  dialog.addEventListener('click', ({ target }) => {
+    if (outside && target === dialog) tapOutside(dialog);
+    outside = false;
+  });
 }
 
 // The keyboard covers the bottom of the screen without telling the page, so pop-ups move up out of its way.
@@ -258,10 +305,10 @@ function welcomeGuest() {
   if (player) rememberMe(player);
 }
 
-// Asks who they are, then carries on with the answer, or '' if they'd rather not say.
+// Asks who they are, then carries on with the answer, '' if they'd rather not say, or null if they went back.
 // `names` are the players to pick from. `guests` lets them type a name that isn't there.
 function askWhoIAm(then, names = regulars(), guests = false) {
-  let answer = '';
+  let answer = null;
   const choose = (name, guest) => {
     answer = name;
     rememberMe(name, guest);
@@ -282,15 +329,17 @@ function askWhoIAm(then, names = regulars(), guests = false) {
     const known = names.find(name => same(name) === same(typed));
     if (typed) choose(known || typed, !known);
   };
+  $('#me-close').onclick = () => { answer = ''; $('#me').close(); };
   $('#me').onclose = () => then(answer);
   $('#me').showModal();
+  asSaved.set($('#me'), filledIn($('#me')));
 }
 
 // Asks once who is logging. If they'd rather not say, it isn't asked again until the page is reloaded.
 async function sign(names) {
   if (signature() || wontSay) return signature();
   const name = await new Promise(resolve => { askWhoIAm(resolve, names, true); });
-  wontSay = !name;
+  wontSay = name === '';
   return name;
 }
 
@@ -496,6 +545,7 @@ function renderNights() {
       button.type = 'button';
       words.append(element('strong', '', play.game), element('small', '', summary(play)));
       if (play.note) words.append(element('small', 'note', `“${play.note}”`));
+      if (photosOf(play).length) words.append(element('small', '', count(photosOf(play).length, 'photo')));
       button.append(play.winners.length === 1 ? piece(play.winners[0], 'on') : die(play.winners.length > 1), words);
       button.addEventListener('click', () => showPlay(play));
       night.append(button);
@@ -762,6 +812,8 @@ function startLog(game = '', people = []) {
     scores: new Map(), // lower-case name -> what they typed
     scoring: null, // { game, lowest } once they say whether the most or the fewest points win
     note: '',
+    photos: [],
+    removed: [], // ids of saved photos they took off
   };
   openLog(localDate());
   if (gamesOf(group).some(({ name }) => same(name) === same(game))) {
@@ -772,6 +824,7 @@ function startLog(game = '', people = []) {
     $('#game').value = game;
     afterTyping();
   }
+  asSaved.set($('#log'), filledIn($('#log')));
   // A friend may have renamed someone since this page loaded, so use the latest names if they arrive in time.
   const mine = draft;
   const known = group;
@@ -804,9 +857,12 @@ function startEdit(play) {
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
     scoring: null,
     note: play.note ?? '',
+    photos: photosOf(play).map(({ id }) => ({ id, url: photoUrl(id), saved: true })),
+    removed: [],
     resultBefore: resultOf(play.players, play.winners, play.scores, play.team),
   };
   openLog(play.date);
+  asSaved.set($('#log'), filledIn($('#log')));
 }
 
 function openLog(date) {
@@ -817,6 +873,7 @@ function openLog(date) {
   showScores(draft.scores.size > 0);
   $('#note').value = draft.note;
   showNote(draft.note !== '');
+  renderDraftPhotos();
   const games = recentGames();
   $('#game-label').textContent = games.length ? 'Something else' : 'Name of the game';
   $('#game-chips').replaceChildren(...games.map(gameChip));
@@ -1065,6 +1122,139 @@ function showNote(shown) {
   $('#note-box').hidden = !shown;
 }
 
+// ---------- Photos ----------
+
+const MOST_PHOTOS = 6;
+const MISSED = 'The game is saved, but not all of its photos. Change the game to add them again.';
+const photosOf = play => (group.photos ?? []).filter(photo => photo.play === play.id);
+const photoUrl = id => `/api/groups/${encodeURIComponent(groupId)}/photos/${id}`;
+
+// Draws a smaller copy, which is quick to send and doesn't say where it was taken.
+async function shrinkPhoto(file) {
+  const image = new Image();
+  image.src = URL.createObjectURL(file);
+  try {
+    await image.decode();
+    for (const [longest, quality] of [[1600, .8], [1600, .6], [1000, .6]]) {
+      const scale = Math.min(1, longest / Math.max(image.naturalWidth, image.naturalHeight));
+      const canvas = element('canvas');
+      canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      const pen = canvas.getContext('2d');
+      pen.fillStyle = '#fff'; // See-through parts would turn black.
+      pen.fillRect(0, 0, canvas.width, canvas.height);
+      pen.drawImage(image, 0, 0, canvas.width, canvas.height);
+      const small = await new Promise(done => { canvas.toBlob(done, 'image/jpeg', quality); });
+      if (small && small.size <= 900000) return small;
+    }
+  } catch { /* Not a picture this browser can open. */ } finally {
+    URL.revokeObjectURL(image.src);
+  }
+  return null;
+}
+
+async function addPhotos(files) {
+  const adding = draft;
+  logError('');
+  let problem = '';
+  for (const file of files) {
+    if (adding.photos.length >= MOST_PHOTOS) { problem = `A game can have up to ${MOST_PHOTOS} photos.`; break; }
+    const small = await shrinkPhoto(file);
+    if (draft !== adding || !$('#log').open) return; // They closed it, or started another game.
+    if (!small) { problem = 'We couldn’t open one of those photos. Try another one.'; continue; }
+    adding.photos.push({ id: randomId(12), small, url: URL.createObjectURL(small) });
+    renderDraftPhotos();
+  }
+  if (problem) logError(problem);
+}
+
+function renderDraftPhotos() {
+  $('#add-photos').hidden = draft.photos.length >= MOST_PHOTOS;
+  $('#draft-photos').replaceChildren(...draft.photos.map((photo, index) => {
+    const item = element('li');
+    const image = element('img');
+    image.src = photo.url;
+    image.alt = `Photo ${index + 1}`;
+    const remove = element('button', 'icon-button');
+    remove.type = 'button';
+    remove.setAttribute('aria-label', `Take off photo ${index + 1}`);
+    const icon = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+    icon.append(svg('path', { d: 'M5 5l14 14M19 5L5 19' }));
+    remove.append(icon);
+    remove.addEventListener('click', () => {
+      if ($('#log-next').disabled) return; // It's being saved.
+      draft.photos.splice(index, 1);
+      if (photo.saved) draft.removed.push(photo.id);
+      if (photo.small) URL.revokeObjectURL(photo.url);
+      renderDraftPhotos();
+      ($('#draft-photos').querySelectorAll('button')[Math.min(index, draft.photos.length - 1)] || $('#add-photos')).focus();
+    });
+    item.append(image, remove);
+    return item;
+  }));
+}
+
+// Sends the photos of a game that's just been saved, one at a time, and removes the ones they took off.
+// Remembers what got through, so trying again only does the rest.
+async function savePhotos(id, saving, tell) {
+  const address = photo => `/api/groups/${encodeURIComponent(id)}/plays/${saving.id}/photos/${photo}`;
+  const keep = ({ photos }) => {
+    if (isOpen(id) && group) group = { ...group, photos: [...(group.photos ?? []).filter(photo => photo.play !== saving.id), ...photos] };
+  };
+  while (saving.removed.length) {
+    keep(await request(address(saving.removed[0]), 'DELETE'));
+    saving.removed.shift();
+  }
+  const waiting = saving.photos.filter(photo => !photo.saved);
+  for (const [index, photo] of waiting.entries()) {
+    tell(waiting.length > 1 ? `Sending photo ${index + 1} of ${waiting.length}…` : 'Sending the photo…');
+    keep(await request(address(photo.id), 'PUT', photo.small));
+    photo.saved = true;
+  }
+}
+
+function renderPlayPhotos(play) {
+  const photos = photosOf(play);
+  $('#play-photos').replaceChildren(...photos.map(({ id }, index) => {
+    const item = element('li');
+    const button = element('button', 'play-photos-open');
+    button.type = 'button';
+    button.append(photoImage(play, id, index, photos.length));
+    button.addEventListener('click', () => showPhotos(play, photos, index));
+    item.append(button);
+    return item;
+  }));
+}
+
+function photoImage(play, id, index, total) {
+  const image = element('img');
+  image.src = photoUrl(id);
+  image.alt = `${play.game}, photo ${index + 1} of ${total}`;
+  return image;
+}
+
+// Shows them as large as the screen allows, starting with the one they tapped.
+function showPhotos(play, photos, index) {
+  const strip = $('#photo-strip');
+  strip.replaceChildren(...photos.map(({ id }, at) => photoImage(play, id, at, photos.length)));
+  $('#photo').showModal();
+  strip.focus();
+  strip.scrollLeft = index * strip.clientWidth;
+  renderArrows();
+}
+
+const photoAt = () => Math.round($('#photo-strip').scrollLeft / $('#photo-strip').clientWidth);
+
+function turnPhoto(by) {
+  const strip = $('#photo-strip');
+  strip.scrollTo({ left: (photoAt() + by) * strip.clientWidth, behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+}
+
+function renderArrows() {
+  $('#photo-before').hidden = photoAt() <= 0;
+  $('#photo-next').hidden = photoAt() >= $('#photo-strip').children.length - 1;
+}
+
 // The names in a box, with commas between them. Cutting a long one can leave half an emoji at the end, which wouldn't be stored as it is.
 const namesIn = box => box.value.split(',').map(name => name.trim().slice(0, 40).replace(/[\uD800-\uDBFF]$/, '').trim()).filter(Boolean);
 
@@ -1127,7 +1317,7 @@ async function nextStep() {
     const saving = draft;
     const players = chosenPlayers();
     const by = await sign(peopleHere());
-    if (draft !== saving || !$('#log').open) return; // They left while it was asking.
+    if (by === null || draft !== saving || !$('#log').open) return; // They went back, or left while it was asking.
     showSignature();
     const details = {
       game: draft.game,
@@ -1146,11 +1336,13 @@ async function nextStep() {
     const scoring = lowest === lowestWins(group, saving.game) ? {} : { lowestWins: lowest };
     // A game that was only misspelled moves to its right name on the list. Picking another game leaves the first one there.
     const misspelled = saving.editing && same(saving.game) !== same(saving.was) && alike(saving.was, saving.game) ? { misspelled: true } : {};
+    const newPhotos = saving.photos.some(photo => !photo.saved) || saving.removed.length > 0;
+    const photosChanged = newPhotos && !saving.noted ? { photosChanged: true } : {}; // Trying again isn't another change.
     const stillOpen = () => draft === saving && $('#log').open; // They may have closed it, or started another game.
     let reply;
     try {
       const plays = `/api/groups/${encodeURIComponent(id)}/plays`;
-      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...scoring, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, ...scoring, by });
+      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...scoring, ...misspelled, ...photosChanged, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, ...scoring, by });
     } catch (error) {
       if (saving.editing && error.status === 404 && !error.noGroup) {
         if (stillOpen()) $('#log').close();
@@ -1174,6 +1366,22 @@ async function nextStep() {
       return;
     }
     const { changes, ...play } = reply;
+    saving.noted = true;
+    let missed = false; // The game is saved by now, whatever happens to its photos.
+    if (newPhotos) {
+      const words = $('#log-next').textContent;
+      try {
+        await savePhotos(id, saving, message => { if (stillOpen()) $('#log-next').textContent = message; });
+      } catch (error) {
+        if (stillOpen()) {
+          saving.unsure = true;
+          throw new Error(`The game is saved, but not all of its photos. ${error.message}`);
+        }
+        missed = true;
+      } finally {
+        if (stillOpen()) $('#log-next').textContent = words;
+      }
+    }
     if (stillOpen()) $('#log').close();
     if (!isOpen(id)) return;
     if (!group) return openGroup(id); // They left and came back; what's loading may not have this game yet.
@@ -1182,13 +1390,13 @@ async function nextStep() {
     if (saving.editing) {
       const renamed = group.plays.some(entry => entry.id === play.id && same(entry.game) !== same(play.game));
       setPlays(group.plays.map(entry => (entry.id === play.id ? play : entry)), changes);
-      toast(`${play.game} is updated.`);
+      toast(missed ? MISSED : `${play.game} is updated.`);
       if (renamed) await catchUp(); // Its ratings moved along, and its place on the list if it was misspelled.
       return;
     }
     setPlays([...group.plays.filter(entry => entry.id !== play.id), play], changes);
     toTop();
-    toast(cheer(play));
+    toast(missed ? MISSED : cheer(play));
   }
 }
 
@@ -1213,6 +1421,7 @@ function showPlay(play) {
     return item;
   }));
   showPlayNote();
+  renderPlayPhotos(play);
   $('#play-history').replaceChildren(...(group.changes ?? []).filter(change => change.play === play.id).map(({ kind, name, at }) => {
     const when = new Date(at);
     const words = `${kind === 'logged' ? 'Logged' : 'Changed'} ${name ? `by ${name}, ` : ''}${onDay(localDate(when))} at ${when.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`;
@@ -1588,6 +1797,7 @@ async function addGame(another) {
     if (another) {
       const next = box.value.trim() === name ? '' : box.value; // They may be typing it already.
       fillGameForm('', form.owners); // One shelf often has one owner.
+      asSaved.set($('#games'), filledIn($('#games')));
       box.value = next;
     } else showGames();
   }
@@ -2707,6 +2917,30 @@ $('#open-log').addEventListener('click', () => startLog());
 $('#log-back').addEventListener('click', () => goToStep(draft.step - 1));
 $('#open-scores').addEventListener('click', () => { showScores(true); $('#score-rows input').focus(); });
 $('#open-note').addEventListener('click', () => { showNote(true); $('#note').focus(); });
+$('#add-photos').addEventListener('click', () => $('#photo-files').click());
+$('#photo-files').addEventListener('change', event => {
+  const files = [...event.target.files];
+  event.target.value = ''; // So the same photo can be picked again.
+  busy($('#log-next'), () => addPhotos(files), error => logError(error.message));
+});
+$('#photo-close').addEventListener('click', () => $('#photo').close());
+$('#photo-before').addEventListener('click', () => turnPhoto(-1));
+$('#photo-next').addEventListener('click', () => turnPhoto(1));
+$('#photo-strip').addEventListener('scroll', renderArrows);
+// Tapping next to the picture goes back, like tapping outside any pop-up.
+$('#photo-strip').addEventListener('click', ({ target, clientX, clientY }) => {
+  if (!target.naturalWidth) return;
+  const box = target.getBoundingClientRect();
+  const scale = Math.min(box.width / target.naturalWidth, box.height / target.naturalHeight);
+  const inside = Math.abs(clientX - box.left - box.width / 2) <= target.naturalWidth * scale / 2 && Math.abs(clientY - box.top - box.height / 2) <= target.naturalHeight * scale / 2;
+  if (!inside) $('#photo').close();
+});
+$('#photo').addEventListener('keydown', event => {
+  const by = { ArrowLeft: -1, ArrowRight: 1 }[event.key];
+  if (!by) return;
+  event.preventDefault();
+  turnPhoto(by);
+});
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
 visualViewport.addEventListener('resize', fitKeyboard);
 visualViewport.addEventListener('scroll', fitKeyboard);
@@ -2715,7 +2949,10 @@ document.addEventListener('scroll', () => { if (!$('dialog[open]')) pageTop = sc
 document.addEventListener('close', putPageBack, true);
 $('#log-close').addEventListener('click', () => $('#log').close());
 // After a save that seemed to fail, show whether the game made it before they log it again.
-$('#log').addEventListener('close', () => { if (draft.unsure) catchUp(); });
+$('#log').addEventListener('close', () => {
+  if (draft.unsure) catchUp();
+  for (const photo of draft.photos) if (photo.small) URL.revokeObjectURL(photo.url);
+});
 $('#log-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#log-next'), nextStep, error => logError(error.message));
@@ -2729,6 +2966,8 @@ $('#add-player').addEventListener('click', () => { addPlayers(); $('#new-player'
 $('#new-player').addEventListener('keydown', event => {
   if (event.key === 'Enter' && addPlayers()) event.preventDefault(); // Enter adds the name; on an empty box it goes on.
 });
+
+$('#leave-no').addEventListener('click', () => $('#leave').close());
 
 $('#play-close').addEventListener('click', () => $('#play').close());
 $('#play-edit').addEventListener('click', event => busy(event.currentTarget, editPlay, error => { $('#play-error').textContent = error.message; }));
@@ -2777,7 +3016,6 @@ $('#game-name').addEventListener('keydown', event => {
 });
 $('#game-remove').addEventListener('click', event => busy(event.currentTarget, removeGame, problemIn('#game-error')));
 $('#stars-other').addEventListener('click', () => askWhoIAm(renderStars));
-$('#me-close').addEventListener('click', () => $('#me').close());
 
 $('#open-players').addEventListener('click', showPlayers);
 $('#players-close').addEventListener('click', () => $('#players').close());

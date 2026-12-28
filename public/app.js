@@ -130,6 +130,43 @@ function showPart(part, heading) {
   $(heading).focus();
 }
 
+// The keyboard covers the bottom of the screen without telling the page, so logging a game moves up out of its way.
+const keyboardUp = () => Math.abs(visualViewport.scale - 1) < .01 && document.documentElement.clientHeight - visualViewport.height > 120;
+
+function fitKeyboard() {
+  const log = $('#log');
+  const typing = log.open && keyboardUp() && document.activeElement.matches('#log input, #log textarea');
+  log.style.setProperty('--seen-top', `${visualViewport.offsetTop}px`);
+  log.style.setProperty('--seen-height', `${visualViewport.height}px`);
+  if (log.classList.contains('typing') === typing) return;
+  log.classList.toggle('typing', typing);
+  if (typing) showTyping();
+}
+
+// Puts the box they're typing in mid-screen, so the ones before and after it show too.
+function showTyping() {
+  if (!$('#log').matches('.typing')) return;
+  const page = $('#log-page');
+  const box = document.activeElement.getBoundingClientRect();
+  const seen = page.getBoundingClientRect();
+  page.scrollTop += box.top + box.height / 2 - seen.top - seen.height / 2;
+}
+
+// iPhones scroll the page behind a dialog to make room for the keyboard. This puts it back afterwards.
+let pageTop = 0;
+
+function toTop() {
+  pageTop = 0;
+  scrollTo(0, 0);
+}
+
+function putPageBack() {
+  if ($('dialog[open]') || !matchMedia('(hover: none)').matches) return;
+  const top = pageTop;
+  scrollTo(0, top);
+  if (keyboardUp()) visualViewport.addEventListener('resize', () => scrollTo(0, top), { once: true });
+}
+
 // Runs an action once at a time, so a double tap can't log a game twice.
 async function busy(button, action, onError) {
   if (button.disabled) return;
@@ -486,7 +523,7 @@ function enterGroup(id, data) {
   remember();
   render();
   show('group');
-  scrollTo(0, 0);
+  toTop();
 }
 
 async function openGroup(id) {
@@ -803,14 +840,14 @@ function goToStep(step) {
     renderWinnerTiles();
     showSignature();
   }
-  $('#log-form').scrollTop = 0;
+  $('#log-page').scrollTop = 0;
   if (step === 1 && !$('#game-chips').children.length) $('#game').focus();
   else if (step === 2 && !draft.names.length) $('#new-player').focus();
   else $('#log-title').focus();
 }
 
 function tile(name, marker, checked, onChange) {
-  const label = element('label', 'tile');
+  const label = element('label', name.split(/\s/).some(word => word.length > 9) ? 'tile long' : 'tile');
   const input = element('input');
   input.type = 'checkbox';
   input.checked = checked;
@@ -1065,7 +1102,7 @@ async function nextStep() {
       return;
     }
     setPlays([...group.plays.filter(entry => entry.id !== play.id), play], changes);
-    scrollTo(0, 0);
+    toTop();
     toast(cheer(play));
   }
 }
@@ -1102,7 +1139,7 @@ function showPlay(play) {
   release($('#play-remove-yes'));
   release($('#play-edit'));
   $('#play').showModal();
-  $('#play-title').focus();
+  $('#play-heading').focus();
 }
 
 async function editPlay() {
@@ -1403,10 +1440,10 @@ function showPlayer(name) {
   renderPlayerWords(player);
   renderWeb(player.name);
   const theirs = group.plays.filter(play => play.players.some(other => same(other) === same(player.name)));
-  const games = gamesPlayed(theirs).filter(({ name: game }) => resultsIn(group.plays, player.name, game).length);
-  $('#progress').hidden = !games.length;
-  $('#progress-game').replaceChildren(...games.map(({ name: game }) => choice(game)));
-  if (games.length) renderProgress();
+  const games = gamesPlayed(theirs).map(({ name: game }) => game);
+  $('#progress-game').replaceChildren(...games.map(choice));
+  $('#progress-game').value = games.find(game => resultsIn(group.plays, player.name, game).length) || games[0]; // Opens on a game with a line to show.
+  renderProgress();
   showPart('#player-page', '#player-name-title');
 }
 
@@ -1428,7 +1465,7 @@ function refreshPlayer() {
   if (!player) return;
   renderPlayerWords(player);
   renderWeb(player.name);
-  if (!$('#progress').hidden) renderProgress();
+  renderProgress();
 }
 
 const WEB_SPOKES = 8;
@@ -1525,7 +1562,14 @@ function renderProgress() {
   const { name } = openPlayer;
   const game = $('#progress-game').value;
   const results = resultsIn(group.plays, name, game);
-  if (!results.length) return showPlayer(name); // A friend removed the game or renamed them since the menu was made.
+  if (!results.length) {
+    const played = group.plays.some(play => same(play.game) === same(game) && play.players.some(player => same(player) === same(name)));
+    if (!played) return showPlayer(name); // A friend removed the game or renamed them since the menu was made.
+    $('#progress-by').hidden = true;
+    $('#progress-chart').replaceChildren();
+    $('#progress-note').textContent = `Nothing to draw for ${game} yet. Add scores, or who came 2nd and 3rd, when you log it.`;
+    return;
+  }
   const kinds = ['place', 'score'].filter(kind => results.some(result => result[kind] !== null));
   const by = $('#progress-by');
   by.hidden = kinds.length < 2;
@@ -2083,6 +2127,11 @@ $('#open-order').addEventListener('click', startOrder);
 $('#open-scores').addEventListener('click', () => { showScores(true); $('#score-rows input').focus(); });
 $('#open-note').addEventListener('click', () => { showNote(true); $('#note').focus(); });
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
+visualViewport.addEventListener('resize', fitKeyboard);
+visualViewport.addEventListener('scroll', fitKeyboard);
+for (const kind of ['focusin', 'focusout']) $('#log').addEventListener(kind, () => requestAnimationFrame(() => { fitKeyboard(); if (kind === 'focusin') showTyping(); }));
+document.addEventListener('scroll', () => { if (!$('dialog[open]')) pageTop = scrollY; });
+document.addEventListener('close', putPageBack, true);
 $('#log-close').addEventListener('click', () => $('#log').close());
 // After a save that seemed to fail, show whether the game made it before they log it again.
 $('#log').addEventListener('close', () => { if (draft.unsure) catchUp(); });

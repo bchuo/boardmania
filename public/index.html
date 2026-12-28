@@ -77,6 +77,13 @@
       </header>
       <h1 id="group-title"></h1>
       <p class="watching">You’re watching. This link can’t change anything.</p>
+      <nav class="more" aria-label="More about this group">
+        <button id="open-players" class="link" type="button">Players</button>
+        <button id="open-games" class="link" type="button">Games</button>
+        <button id="open-rivals" class="link" type="button">Rivals</button>
+        <button id="open-picker" class="link" type="button">Pick a game</button>
+        <button id="open-recap" class="link" type="button">Recap</button>
+      </nav>
       <div id="race-head" class="race-head">
         <h2>Who’s winning</h2>
         <div class="filters">
@@ -104,13 +111,6 @@
         <g transform="rotate(9 322 100)"><rect class="die-side" x="288" y="70" width="64" height="64" rx="15"/><rect class="die-face" x="288" y="63" width="64" height="64" rx="15"/><g class="die-pips"><circle cx="320" cy="95" r="7.5"/></g></g>
       </svg>
       <p id="tally" class="tally"></p>
-      <nav class="more" aria-label="More about this group">
-        <button id="open-players" class="link" type="button">Players</button>
-        <button id="open-games" class="link" type="button">Games</button>
-        <button id="open-rivals" class="link" type="button">Rivals</button>
-        <button id="open-picker" class="link" type="button">Pick a game</button>
-        <button id="open-recap" class="link" type="button">Recap</button>
-      </nav>
       <div class="log-bar edits"><button id="open-log" class="button big" type="button">Log a game</button></div>
     </section>
     <section id="nights-side" class="nights-side" aria-labelledby="nights-title">
@@ -123,6 +123,7 @@
 
   <dialog id="log" class="log" aria-labelledby="log-title">
     <form id="log-form" novalidate>
+      <div id="log-page">
       <header>
         <button id="log-back" class="icon-button" type="button" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button>
         <svg id="log-die" class="step-die" viewBox="0 0 48 52" role="img"><rect class="die-side" y="4" width="48" height="48" rx="12"/><rect class="die-face" width="48" height="48" rx="12"/><g class="die-pips"><circle class="odd" cx="24" cy="24" r="5"/><circle class="pair" cx="13" cy="13" r="5"/><circle class="pair" cx="35" cy="35" r="5"/></g></svg>
@@ -158,6 +159,7 @@
         <input id="date" type="date" aria-describedby="log-error">
         <p id="log-as" class="log-as"><span></span> <button id="log-as-other" type="button">Not you?</button></p>
       </div>
+      </div>
       <footer>
         <p id="log-error" class="error" role="alert"></p>
         <button id="log-next" class="button big" type="submit"></button>
@@ -167,7 +169,7 @@
 
   <dialog id="play" class="card" aria-labelledby="play-title">
     <div class="corner"><button id="play-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
-    <h2><button id="play-title" class="title-link" type="button"></button></h2>
+    <h2 id="play-heading" tabindex="-1"><button id="play-title" class="title-link" type="button"></button></h2>
     <p id="play-date"></p>
     <ul id="play-players" class="play-players"></ul>
     <p id="play-note" class="play-note"></p>
@@ -189,7 +191,7 @@
       <p id="player-titles" class="player-titles"></p>
       <h3 id="web-title">Wins by type of game</h3>
       <div id="web"></div>
-      <section id="progress" hidden>
+      <section id="progress">
         <h3>Getting better?</h3>
         <div class="progress-choices">
           <select id="progress-game" aria-label="Game"></select>

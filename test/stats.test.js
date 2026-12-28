@@ -29,6 +29,21 @@ test('earlier seasons are the ones with games, latest first, without this one or
   assert.deepEqual(stats.pastSeasons([], 3, '2026-12-28'), []);
 });
 
+test('the most wins in a finished season takes its trophy, and it follows the games', () => {
+  const on = (date, winner, more) => play('Azul', [winner, ...['Sam', 'Kim', 'Lee'].filter(name => name !== winner)], 1, { date, ...more });
+  const spring = [on('2026-04-01', 'Sam'), on('2026-05-01', 'Sam'), on('2026-05-02', 'Kim'), on('2026-06-01', 'Lee'), on('2026-06-30', 'Kim')];
+  const won = (plays, today = '2026-07-01', months = 3) => stats.seasonChampions(plays, months, today).map(({ name, champions, wins }) => [name, champions.sort(), wins]);
+  assert.deepEqual(won(spring), [['Apr–Jun 2026', ['Kim', 'Sam'], 2]]); // A tie shares it.
+  assert.deepEqual(won(spring, '2026-06-30'), []); // It isn't over yet.
+  assert.deepEqual(won([...spring, on('2026-05-05', 'Sam')]), [['Apr–Jun 2026', ['Sam'], 3]]); // Added later.
+  assert.deepEqual(won([...spring.slice(1), on('2026-04-01', 'Kim')]), [['Apr–Jun 2026', ['Kim'], 3]]); // Changed later.
+  assert.deepEqual(won(spring.slice(1)), []); // Too few games.
+  assert.deepEqual(won(spring.map(entry => ({ ...entry, winners: [] }))), []); // Nobody won anything.
+  const summer = ['07', '08', '08', '09', '09'].map(month => on(`2026-${month}-10`, 'Lee'));
+  assert.deepEqual(won([...spring, ...summer], '2026-10-01').map(([name]) => name), ['Jul–Sep 2026', 'Apr–Jun 2026']);
+  assert.deepEqual(won([...spring, ...summer], '2027-01-01', 12), [['2026', ['Lee'], 6]]);
+});
+
 test('games are counted once whatever their capitals, and tags belong to the game', () => {
   const group = {
     plays: [play('Azul', ['Sam', 'Kim']), play('Wingspan', ['Kim', 'Sam']), play('azul', ['Kim', 'Sam'], 1, { date: '2026-03-01' })],

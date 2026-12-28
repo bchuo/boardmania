@@ -116,6 +116,16 @@ const saveTags = (db, groupId, game, tags, { onlyIfNone = false } = {}) => db.pr
   ON CONFLICT (group_id, name_key) DO UPDATE SET tags = excluded.tags${onlyIfNone ? " WHERE games.tags = '[]'" : ''}`)
   .bind(groupId, game.toLowerCase(), JSON.stringify(tags));
 
+// Whether the lowest score wins, as in golf. It belongs to the game too.
+const saveScoring = (db, groupId, game, lowestWins) => db.prepare(`INSERT INTO games (group_id, name_key, tags, lowest_wins) VALUES (?, ?, '[]', ?)
+  ON CONFLICT (group_id, name_key) DO UPDATE SET lowest_wins = excluded.lowest_wins`).bind(groupId, game.toLowerCase(), lowestWins ? 1 : 0);
+
+// The page only sends this when someone changed it.
+function readScoring(value) {
+  if (typeof value !== 'boolean') throw Object.assign(new Error('Invalid request.'), { status: 400 });
+  return value;
+}
+
 // Puts a game on the list. One that's there already stays as it is.
 const listGame = (db, groupId, game) => db.prepare(`INSERT INTO games (group_id, name_key, tags, name) VALUES (?, ?, '[]', ?)
   ON CONFLICT (group_id, name_key) DO UPDATE SET name = COALESCE(games.name, excluded.name)`).bind(groupId, game.toLowerCase(), game);
@@ -162,7 +172,7 @@ async function findGroup(db, key) {
 async function readGroup(db, { id, name, canEdit, viewKey }) {
   const plays = await readPlays(db, id);
   const [games, pieces, ratings, changes, owners, players] = await db.batch([
-    db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
+    db.prepare('SELECT name_key, tags, name, lowest_wins FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
     db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
     db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
@@ -174,8 +184,8 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     canEdit,
     ...(canEdit ? { viewKey } : {}),
     plays: plays.map(withPlaces),
-    // `listed` is how a game that someone added to the list is written. The others are only here for their tags.
-    games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags), ...(row.name ? { listed: row.name } : {}) })),
+    // `listed` is how a game that someone added to the list is written. The others are only here for their tags and scoring.
+    games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags), ...(row.name ? { listed: row.name } : {}), ...(row.lowest_wins ? { lowestWins: true } : {}) })),
     pieces: pieces.results,
     ratings: ratings.results,
     changes: changes.results,
@@ -283,15 +293,17 @@ async function handle(request, db) {
     if (typeof playId !== 'string' || !/^[a-f0-9]{24}$/.test(playId)) return send(400, { error: 'Invalid request.' });
     const details = readPlay(body);
     const tags = body.tags === undefined ? [] : [saveTags(db, id, details.game, readTags(body.tags), { onlyIfNone: true })];
+    const scoring = body.lowestWins === undefined ? [] : [saveScoring(db, id, details.game, readScoring(body.lowestWins))];
     // The page picks the id, so a retry after a lost reply updates the game instead of adding it again.
     const saved = await db.batch([db.prepare('INSERT INTO plays (group_id, id, details) VALUES (?, ?, ?) ON CONFLICT (group_id, id) DO UPDATE SET details = excluded.details')
-      .bind(id, playId, JSON.stringify(details)), noteChange(db, id, playId, 'logged', body), ...tags, changesOf(db, id, playId)]);
+      .bind(id, playId, JSON.stringify(details)), noteChange(db, id, playId, 'logged', body), ...tags, ...scoring, changesOf(db, id, playId)]);
     return send(201, { ...withPlaces({ id: playId, places: [], ...details }), changes: saved.at(-1).results });
   }
   if (method === 'PUT' && match[2]) {
     const body = await readBody(request);
     const details = readPlay(body);
     const tags = body.tags === undefined ? null : readTags(body.tags);
+    const scoring = body.lowestWins === undefined ? [] : [saveScoring(db, id, details.game, readScoring(body.lowestWins))];
     const plays = await readPlays(db, id);
     const before = plays.find(play => play.id === match[2]);
     if (!before) return send(404, { error: 'Play not found.' });
@@ -316,7 +328,7 @@ async function handle(request, db) {
     }
     // Saving without changing anything, or again after a lost reply, isn't worth a mention.
     const same = Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
-    const saved = await db.batch([...updates, ...(same ? [] : [noteChange(db, id, match[2], 'changed', body)]), changesOf(db, id, match[2])]);
+    const saved = await db.batch([...updates, ...scoring, ...(same ? [] : [noteChange(db, id, match[2], 'changed', body)]), changesOf(db, id, match[2])]);
     if (!saved[0].meta.changes) return send(404, { error: 'Play not found.' });
     if (tags) await saveTags(db, id, details.game, tags, { onlyIfNone: true }).run();
     return send(200, { ...withPlaces({ id: match[2], ...details }), changes: saved.at(-1).results });
@@ -329,16 +341,17 @@ async function handle(request, db) {
     await saveTags(db, id, game, readTags(body.tags)).run();
     return send(200, await readGroup(db, group));
   }
-  // Puts a game on the list before anyone has played it, with its types and owners if they said. Adding it again changes nothing.
+  // Puts a game on the list before anyone has played it, with its types, owners and which score wins if they said. Adding it again changes nothing.
   if (method === 'POST' && url.pathname.endsWith('/add-game')) {
     const body = await readBody(request);
     const game = text(body?.game, 80);
     if (!game) return send(400, { error: 'Enter the name of a game.' });
     const tags = readTags(body.tags ?? []);
     const { add } = readOwners({ add: body.owners });
-    // A friend may just have added or logged it. Then the types they gave it stay.
+    const lowest = body.lowestWins === undefined ? null : readScoring(body.lowestWins);
+    // A friend may just have added or logged it. Then the types they gave it stay, and that the lowest score wins if they said so.
     const known = Boolean(await isListed(db, id, game)) || (await readPlays(db, id)).some(play => sameName(play.game, game));
-    await db.batch([listGame(db, id, game), ...(tags.length ? [saveTags(db, id, game, tags, { onlyIfNone: known })] : []), ...saveOwners(db, id, game, { add, remove: [] })]);
+    await db.batch([listGame(db, id, game), ...(tags.length ? [saveTags(db, id, game, tags, { onlyIfNone: known })] : []), ...(lowest || (lowest === false && !known) ? [saveScoring(db, id, game, lowest)] : []), ...saveOwners(db, id, game, { add, remove: [] })]);
     return send(200, await readGroup(db, group));
   }
   // Takes it off again, with its owners. Its tags stay, and so does everything that was logged: a game that was played is always on the list.
@@ -349,7 +362,7 @@ async function handle(request, db) {
     await db.batch([unlistGame(db, id, game), ...(played ? [] : [db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ?').bind(id, game.toLowerCase())])]);
     return send(200, await readGroup(db, group));
   }
-  // Changes a game's name, types and owners together, or nothing at all. What isn't sent stays as it is.
+  // Changes a game's name, types, owners and which score wins together, or nothing at all. What isn't sent stays as it is.
   if (method === 'POST' && /\/(edit|rename)-game$/.test(url.pathname)) {
     const body = await readBody(request);
     const from = text(body?.from, 80);
@@ -357,12 +370,13 @@ async function handle(request, db) {
     if (!from || !to) return send(400, { error: 'Enter the name of a game.' });
     const tags = body.tags === undefined ? null : readTags(body.tags);
     const owners = readOwners(body);
+    const scoring = body.lowestWins === undefined ? [] : [saveScoring(db, id, to, readScoring(body.lowestWins))];
     const plays = await readPlays(db, id);
     const known = async game => plays.some(play => sameName(play.game, game)) || Boolean(await isListed(db, id, game));
     if (!await known(from)) return send(404, { error: 'That game isn’t in this group any more.' });
     // Two games can't become one this way, because nobody could tell them apart again.
     if (!sameName(from, to) && await known(to)) return send(409, { error: `You already have ${to}. Pick another name.` });
-    const changes = [...(from === to ? [] : renameGame(db, id, plays, from, to)), ...(tags ? [saveTags(db, id, to, tags)] : []), ...saveOwners(db, id, to, owners)];
+    const changes = [...(from === to ? [] : renameGame(db, id, plays, from, to)), ...(tags ? [saveTags(db, id, to, tags)] : []), ...scoring, ...saveOwners(db, id, to, owners)];
     if (changes.length) await db.batch(changes);
     return send(200, await readGroup(db, group));
   }

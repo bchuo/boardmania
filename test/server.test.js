@@ -277,6 +277,38 @@ test('tags belong to a game and can come with a new play or be changed later', a
   assert.deepEqual((await request(await newGroup())).data.games, []);
 });
 
+test('a game remembers that the lowest score wins', async () => {
+  const group = await newGroup();
+  const games = async () => (await request(group)).data.games;
+  const golf = { game: 'Golf', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim'], winners: ['Alex'], scores: [70, 90, 80] };
+  const { data: play } = await request(`${group}/plays`, 'POST', { ...golf, lowestWins: true });
+  assert.deepEqual(play.places, [1, 3, 2]);
+  assert.equal(play.lowestWins, undefined); // It belongs to the game, not to the play.
+  assert.deepEqual(await games(), [{ name: 'golf', tags: [], lowestWins: true }]);
+
+  // It stays through anything that doesn't mention it.
+  await request(`${group}/plays`, 'POST', { ...golf, tags: ['Sport'] });
+  await request(`${group}/tags`, 'PUT', { game: 'golf', tags: ['Outside'] });
+  assert.deepEqual(await games(), [{ name: 'golf', tags: ['Outside'], lowestWins: true }]);
+  await request(`${group}/rename-game`, 'POST', { from: 'Golf', to: 'Mini golf' });
+  assert.deepEqual(await games(), [{ name: 'mini golf', tags: ['Outside'], lowestWins: true }]);
+
+  await request(`${group}/plays/${play.id}`, 'PUT', { ...golf, game: 'Mini golf', lowestWins: false });
+  assert.deepEqual(await games(), [{ name: 'mini golf', tags: ['Outside'] }]);
+  const changed = await request(`${group}/edit-game`, 'POST', { from: 'Mini golf', to: 'Golf', lowestWins: true });
+  assert.deepEqual(changed.data.games, [{ name: 'golf', tags: ['Outside'], lowestWins: true }]);
+
+  // It can be said before the game is played. Once it has been, a friend adding the same game doesn't undo it.
+  const add = lowestWins => request(`${group}/add-game`, 'POST', { game: 'Hearts', lowestWins });
+  await add(true);
+  assert.deepEqual((await add(false)).data.games[1], { name: 'hearts', tags: [], listed: 'Hearts', lowestWins: true });
+
+  assert.equal((await add('yes')).status, 400);
+  assert.equal((await request(`${group}/edit-game`, 'POST', { from: 'Golf', to: 'Golf', lowestWins: 1 })).status, 400);
+  assert.equal((await request(`${group}/plays`, 'POST', { ...golf, lowestWins: 'yes' })).status, 400);
+  assert.equal((await request(`${group}/plays/${play.id}`, 'PUT', { ...golf, lowestWins: null })).status, 400);
+});
+
 test('a game can be on the list before it is played, and come off again', async () => {
   const group = await newGroup();
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };

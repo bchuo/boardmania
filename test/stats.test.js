@@ -105,6 +105,16 @@ test('someone with more points than a winner is noticed', () => {
   assert.deepEqual(stats.outscored(players, [], [10, 30, 20]), []);
 });
 
+test('in a game like golf, fewer points beat a winner', () => {
+  const players = ['Sam', 'Kim', 'Lee'];
+  assert.deepEqual(stats.outscored(players, ['Sam'], [10, 30, 20], true), []);
+  assert.deepEqual(stats.outscored(players, ['Kim'], [10, 30, 20], true), ['Sam']);
+  assert.deepEqual(stats.outscored(players, ['Sam'], [10, 10, 20], true), []); // Sam won the tiebreaker.
+  assert.deepEqual(stats.outscored(players, ['Sam'], [-5, 0, null], true), []);
+  const group = { games: [{ name: 'golf', tags: [], lowestWins: true }, { name: 'azul', tags: [] }] };
+  assert.deepEqual(['Golf', 'Azul', 'Chess'].map(game => stats.lowestWins(group, game)), [true, false, false]);
+});
+
 test('places are told as 1st, 2nd, 3rd', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 20].map(stats.ordinal), ['1st', '2nd', '3rd', '4th', '11th', '20th']);
 });

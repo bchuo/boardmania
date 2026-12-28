@@ -156,7 +156,7 @@
         <p id="tie-hint" class="tie-hint">A tie? Tap everyone who won.</p>
         <div id="ending-tiles" class="endings" role="group" aria-label="Or it ended another way"></div>
         <div class="extras"><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button></div>
-        <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div></fieldset>
+        <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div><p id="log-scoring-title" class="scoring-title">Who wins?</p><div id="log-scoring" class="chips" role="group" aria-labelledby="log-scoring-title"></div></fieldset>
         <div id="note-box" class="note-box" hidden><label for="note">What happened?</label><textarea id="note" maxlength="500" rows="3" placeholder="Everyone ganged up on Sam"></textarea></div>
         <label for="date">Played on</label>
         <input id="date" type="date" aria-describedby="log-error">
@@ -274,6 +274,10 @@
         <div class="chips"></div>
         <label for="game-tag">Another type</label>
         <div class="add-row"><input id="game-tag" maxlength="24" autocomplete="off" enterkeyhint="done"><button class="button quiet" type="button">Add</button></div>
+      </fieldset>
+      <fieldset class="tag-picker">
+        <legend>Who wins?</legend>
+        <div id="game-scoring" class="chips"></div>
       </fieldset>
       <fieldset id="owner-picker" class="tag-picker">
         <legend>Who has a copy?</legend>

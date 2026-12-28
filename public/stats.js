@@ -56,6 +56,11 @@ function tagsOf(group, game) {
   return group.games.find(entry => entry.name === same(game))?.tags || [];
 }
 
+// Whether the lowest score wins, as in golf. An older server doesn't say.
+function lowestWins(group, game) {
+  return group.games.find(entry => entry.name === same(game))?.lowestWins === true;
+}
+
 function isTagged(group, game, tag) {
   return tagsOf(group, game).some(other => same(other) === same(tag));
 }
@@ -159,12 +164,12 @@ function ordinal(place) {
   return `${place}${['th', 'st', 'nd', 'rd'][place] || 'th'}`;
 }
 
-// Who has the most points, if that's more than one of the winners has. Winners without a score aren't checked, and
-// someone can share the top score without winning, because of tiebreakers.
-function outscored(players, winners, scores) {
+// Who has the best score, if that's better than one of the winners has. The best is the highest, or the lowest if `lowest`. Winners without a score aren't checked, and
+// someone can share the best score without winning, because of tiebreakers.
+function outscored(players, winners, scores, lowest = false) {
   const won = new Set(winners.map(same));
-  const top = Math.max(...scores.filter(score => score !== null));
-  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] < top);
+  const top = Math[lowest ? 'min' : 'max'](...scores.filter(score => score !== null));
+  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] !== top);
   return beaten ? players.filter((name, index) => scores[index] === top) : [];
 }
 

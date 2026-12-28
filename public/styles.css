@@ -208,6 +208,9 @@ dialog::backdrop { background: #2b1740b3; }
 .scores legend { padding: 0; font-weight: 800; }
 #places-hint { margin: 2px 0 0; font-size: 15px; }
 .scores label { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px; overflow-wrap: anywhere; }
+#log-scoring { margin: 8px 0 0; }
+#log-scoring button { min-height: 46px; font-size: 17px; }
+.scoring-title { margin: 18px 0 0; font-weight: 800; }
 .scores input { flex: none; width: 120px; color: var(--ink); }
 .add-row { display: flex; gap: 10px; }
 .add-row input { flex: 1; }

@@ -674,6 +674,21 @@ function fillPicker(box, chosen, shown, max) {
   return add; // Call it before saving, for one they typed but didn't add.
 }
 
+// Asks whether the most or the fewest points win. One of the two is always picked.
+function fillScoring(box, lowest, onPick) {
+  const chips = [['Most points', false], ['Fewest points', true]].map(([words, value]) => {
+    const chip = element('button', '', words);
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', value === lowest);
+    chip.addEventListener('click', () => {
+      chips.forEach(other => other.setAttribute('aria-pressed', other === chip));
+      onPick(value);
+    });
+    return chip;
+  });
+  box.replaceChildren(...chips);
+}
+
 // ---------- Logging a game ----------
 
 const steps = {
@@ -724,6 +739,7 @@ function startLog(game = '') {
     winners: new Set(),
     ending: '', // or 'won', 'lost' or 'nobody', when it didn't come down to who won
     scores: new Map(), // lower-case name -> what they typed
+    scoring: null, // { game, lowest } once they say whether the most or the fewest points win
     note: '',
   };
   openLog(localDate());
@@ -764,6 +780,7 @@ function startEdit(play) {
     winners: new Set(play.team ? [] : play.winners.map(same)),
     ending: play.team || (play.winners.length ? '' : 'nobody'),
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
+    scoring: null,
     note: play.note ?? '',
     resultBefore: resultOf(play.players, play.winners, play.scores),
   };
@@ -854,6 +871,7 @@ function goToStep(step) {
   if (step === 3) {
     draft.fresh = false;
     renderWinnerTiles();
+    renderScoring();
     showSignature();
   }
   $('#log-page').scrollTop = 0;
@@ -940,6 +958,21 @@ function renderWinnerTiles() {
 // Everyone who didn't win, when somebody did.
 const runnersUp = () => (draft.winners.size ? chosenPlayers().filter(name => !draft.winners.has(same(name))) : []);
 
+// Whether the fewest points win this game: what they just said, or else what the group said before.
+// While its name is being corrected, that's what goes for the old name.
+function draftLowest() {
+  if (draft.scoring && same(draft.scoring.game) === same(draft.game)) return draft.scoring.lowest;
+  return lowestWins(group, draft.editing && !gameCalled(draft.game) ? draft.was : draft.game);
+}
+
+function renderScoring() {
+  if (!group) return; // They went back to the start.
+  fillScoring($('#log-scoring'), draftLowest(), lowest => {
+    logError('');
+    draft.scoring = { game: draft.game, lowest };
+  });
+}
+
 // Says what the scores are good for, when there is a 2nd and 3rd to work out.
 function showPlacesHint() {
   $('#places-hint').hidden = runnersUp().length < 2;
@@ -951,13 +984,17 @@ const draftScores = players => players.map(name => (draft.scores.get(same(name))
 // Who won and with what scores, to tell whether an edit changed either.
 const resultOf = (players, winners, scores) => JSON.stringify(players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort());
 
-// What's wrong if someone has more points than a winner, or ''. A game saved like that can still get a new note or date.
+// What's wrong if someone has a better score than a winner, or ''. A game saved like that can still get a new note or date.
 function scoreProblem(players) {
   const winners = players.filter(name => draft.winners.has(same(name)));
   const scores = draftScores(players);
-  const best = outscored(players, winners, scores);
-  if (!best.length || resultOf(players, winners, scores) === draft.resultBefore) return '';
-  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the most points. Change who won, or fix the scores.`;
+  const lowest = draftLowest();
+  const best = outscored(players, winners, scores, lowest);
+  if (!best.length || (!draft.scoring && resultOf(players, winners, scores) === draft.resultBefore)) return '';
+  const [most, other] = lowest ? ['fewest', 'Most'] : ['most', 'Fewest'];
+  // Maybe it's only the other way round.
+  const fix = outscored(players, winners, scores, !lowest).length ? 'Change who won, or fix the scores.' : `Change who won, fix the scores, or tap “${other} points”.`;
+  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the ${most} points. ${fix}`;
 }
 
 function uncheck(tiles) {
@@ -1038,13 +1075,15 @@ async function nextStep() {
     // Types that only came along with a corrected name are for a new name, not for a game the group already has.
     const leftAlone = saving.carried?.join() === saving.tags.join() && gamesOf(group).some(({ name }) => same(name) === same(saving.game));
     const tags = saving.tags.length && !leftAlone && !tagsOf(group, saving.game).length ? { tags: saving.tags } : {};
+    const lowest = draftLowest();
+    const scoring = lowest === lowestWins(group, saving.game) ? {} : { lowestWins: lowest };
     // A game that was only misspelled moves to its right name on the list. Picking another game leaves the first one there.
     const misspelled = saving.editing && same(saving.game) !== same(saving.was) && alike(saving.was, saving.game) ? { misspelled: true } : {};
     const stillOpen = () => draft === saving && $('#log').open; // They may have closed it, or started another game.
     let reply;
     try {
       const plays = `/api/groups/${encodeURIComponent(id)}/plays`;
-      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, by });
+      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...scoring, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, ...scoring, by });
     } catch (error) {
       if (saving.editing && error.status === 404 && !error.noGroup) {
         if (stillOpen()) $('#log').close();
@@ -1071,7 +1110,8 @@ async function nextStep() {
     if (stillOpen()) $('#log').close();
     if (!isOpen(id)) return;
     if (!group) return openGroup(id); // They left and came back; what's loading may not have this game yet.
-    if (tags.tags) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { ...group.games.find(({ name }) => name === same(play.game)), name: same(play.game), tags: tags.tags }] };
+    const said = { ...tags, ...scoring };
+    if (Object.keys(said).length) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { tags: [], ...group.games.find(({ name }) => name === same(play.game)), name: same(play.game), ...said }] };
     if (saving.editing) {
       const renamed = group.plays.some(entry => entry.id === play.id && same(entry.game) !== same(play.game));
       setPlays(group.plays.map(entry => (entry.id === play.id ? play : entry)), changes);
@@ -1216,6 +1256,7 @@ function showGame(name) {
 
 function renderGamePlays({ plays, last }) {
   $('#game-plays').textContent = plays ? `${count(plays, 'play')}. Last played: ${dayName(last)}.` : 'Not played yet.';
+  if (lowestWins(group, openGame)) $('#game-plays').textContent += ' The fewest points win.';
   $('#game-stars').hidden = !plays; // You can't like it before you've tried it.
   $('#game-remove').hidden = plays > 0;
 }
@@ -1330,12 +1371,13 @@ function refreshGames() {
 
 // Fills in the form for a game in the group, or an empty one to add a game. `owners` are picked already.
 function fillGameForm(game = '', owners = ownersOf(group, game)) {
-  const before = { tags: tagsOf(group, game), owners: ownersOf(group, game) };
-  const form = { game, before, tags: [...before.tags], owners: [...owners], sent: { tags: false, owners: [] } };
+  const before = { tags: tagsOf(group, game), owners: ownersOf(group, game), lowest: lowestWins(group, game) };
+  const form = { game, before, tags: [...before.tags], owners: [...owners], lowest: before.lowest, sent: { tags: false, lowest: false, owners: [] } };
   // Anyone in the group can own a game, and so can someone who hasn't played yet.
   const names = new Map();
   for (const name of [...owners, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
   form.addTag = fillTagPicker($('#game-tag-picker'), form.tags);
+  fillScoring($('#game-scoring'), form.lowest, lowest => { form.lowest = lowest; });
   form.addOwner = fillPicker($('#owner-picker'), form.owners, [...names.values()], 40);
   gameForm = form;
   $('#game-name').value = game;
@@ -1389,7 +1431,7 @@ async function addGame(another) {
   const box = $('#game-name');
   if (another) box.focus(); // iPhones only keep the keyboard open during the tap.
   try {
-    await saveToGroup('add-game', 'POST', { game: name, tags: form.tags, owners: form.owners });
+    await saveToGroup('add-game', 'POST', { game: name, tags: form.tags, owners: form.owners, lowestWins: form.lowest });
   } catch (error) {
     await catchUp(); // The reply may be all that got lost.
     if (!isOpen(id) || !group) return;
@@ -1414,14 +1456,15 @@ async function saveGame() {
   if (taken) throw new Error(`You already have ${taken.name}. Pick another name.`);
   // Only what they changed, so what a friend changed meanwhile stays. If a reply gets lost, the next try has to say it all again, or take it back.
   sent.tags ||= JSON.stringify(form.tags) !== JSON.stringify(before.tags);
+  sent.lowest ||= form.lowest !== before.lowest;
   const add = form.owners.filter(name => !before.owners.includes(name) || sent.owners.includes(name));
   const remove = [...new Set([...before.owners, ...sent.owners])].filter(name => !form.owners.includes(name));
   sent.owners = [...add, ...remove];
-  if (to === from && !sent.tags && !sent.owners.length) return showGame(from);
+  if (to === from && !sent.tags && !sent.lowest && !sent.owners.length) return showGame(from);
   const known = name => gamesOf(group).some(game => game.name === name);
   const filtered = same($('#game-filter').value) === same(from);
   try {
-    await saveToGroup('edit-game', 'POST', { from, to, add, remove, ...(sent.tags ? { tags: form.tags } : {}) });
+    await saveToGroup('edit-game', 'POST', { from, to, add, remove, ...(sent.tags ? { tags: form.tags } : {}), ...(sent.lowest ? { lowestWins: form.lowest } : {}) });
   } catch (error) {
     // The reply may be all that got lost, or a friend was quicker, so look before saying anything.
     const current = await catchUp();
@@ -1663,7 +1706,7 @@ function tagLines(tag) {
 
 const PROGRESS_PLAYS = 12;
 
-// A line through their latest results in one game. Up is always better on the place graph.
+// A line through their latest results in one game. Up is always better.
 function renderProgress() {
   const { name } = openPlayer;
   const game = $('#progress-game').value;
@@ -1686,15 +1729,16 @@ function renderProgress() {
     const parts = [result.place && `${ordinal(result.place)} of ${result.players}`, result.score !== null && count(result.score, 'point')];
     $('#progress-note').textContent = `${dayName(result.date)}: ${parts.filter(Boolean).join(', ')}.${shown.length === 1 ? ' Play it again to start a line.' : ''}`;
   };
-  $('#progress-chart').replaceChildren(progressChart(shown, kind, `c${lookOf(name).color}`, tell));
+  $('#progress-chart').replaceChildren(progressChart(shown, kind, kind === 'place' || lowestWins(group, game), `c${lookOf(name).color}`, tell));
 }
 
-function progressChart(results, kind, colour, tell) {
+function progressChart(results, kind, lowest, colour, tell) {
   const [right, top, bottom] = [326, 16, 134];
   const words = value => (kind === 'place' ? ordinal(value) : value.toLocaleString('en'));
   const values = results.map(result => result[kind]);
   let [best, worst] = kind === 'place' ? [1, Math.max(...results.map(({ players }) => players))] : [Math.max(...values), Math.min(...values)];
-  if (best === worst) [best, worst] = [best + 1, worst - 1];
+  if (kind === 'score' && lowest) [best, worst] = [worst, best];
+  if (best === worst) [best, worst] = lowest ? [best - 1, worst + 1] : [best + 1, worst - 1];
   const lines = kind === 'place' && worst <= 6 ? Array.from({ length: worst }, (_, index) => index + 1) : [...new Set([best, Math.round((best + worst) / 2), worst])].filter(value => value >= Math.min(best, worst) && value <= Math.max(best, worst));
   const left = Math.max(48, ...lines.map(value => Math.ceil(widthOf(words(value))) + 12)); // Room for the longest label.
   const x = index => (results.length === 1 ? (left + right) / 2 : left + 12 + (index / (results.length - 1)) * (right - left - 24));

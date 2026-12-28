@@ -2100,9 +2100,9 @@ function web(types, name) {
 const LABEL_WIDTH = 92; // What fits beside the web, on the narrowest phone too.
 const ruler = document.createElement('canvas').getContext('2d');
 
-// How wide a chart label is.
+// How wide a chart label is, or a name in the Rivals table.
 function widthOf(words) {
-  ruler.font = '800 14px Nunito, system-ui, sans-serif'; // As in .web text.
+  ruler.font = '800 14px Nunito, system-ui, sans-serif'; // As in .web text and .rival-grid.
   return ruler.measureText(words).width;
 }
 
@@ -2409,7 +2409,7 @@ function renderRivals() {
   $('#rival-grid').style.setProperty('--people', names.length);
   $('#rival-grid').style.setProperty('--longest', longest);
   // Room for the longest word, so a name only breaks at a space or a hyphen.
-  $('#rival-grid').style.setProperty('--word', Math.max(0, ...names.flatMap(name => (name.match(/[^\s-]+-?/g) ?? []).map(word => word.length))));
+  $('#rival-grid').style.setProperty('--word', `${Math.ceil(Math.max(0, ...names.flatMap(name => (name.match(/[^\s-]+-?/g) ?? []).map(widthOf)))) + 1}px`);
   $('#rival-grid').replaceChildren(head, ...names.map(row => {
     const line = gridPart('tr', 'row');
     const label = gridPart('th', 'rowheader', row);
@@ -2549,10 +2549,17 @@ function renameOnTable(from, to) {
   try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), ...saved, games: swap(saved.games), known })); } catch { /* The same as in rememberTable. */ }
 }
 
+// Puts these games on the table under the names they have now. Games that were added since stay out of `knownGames`.
+function followNames(games, known) {
+  onTable = currentNames(group, games, known);
+  const names = known && currentNames(group, known.map(([name]) => name), known);
+  knownGames = known && gamesOnList(group).filter(([name]) => names.includes(name));
+}
+
 // A friend may have renamed a game or taken it off the list while they were choosing.
 function refreshTable() {
   if (!$('#picker').open) return;
-  onTable = currentNames(group, onTable, knownGames);
+  followNames(onTable, knownGames);
   const shown = [...$('#picker-chips').children].map(chip => chip.textContent);
   if (!$('#picker-form').hidden && String(shown) !== String(gamesToPick())) renderPicker();
 }
@@ -2561,15 +2568,18 @@ const lastPlay = () => group.plays.at(-1)?.id ?? '';
 
 function openPicker() {
   const saved = savedTable();
-  knownGames = saved.known;
-  onTable = currentNames(group, saved.games, knownGames);
+  followNames(saved.games, saved.known);
   broughtBy = saved.here;
   // What they said last counts until another game is logged. Then its players are the ones who are here.
   here = (saved.here.length && saved.last === lastPlay() ? saved.here : [...tonight()]).filter(playerCalled);
   picked = '';
   $('#picker-game').value = '';
   $('#picker-error').textContent = '';
-  if (!tonightsVote()) return startPicking();
+  if (!tonightsVote()) {
+    startPicking();
+    catchUp(); // A friend may have changed the games, or started a vote.
+    return;
+  }
   showVote();
   pollVote(); // What's here may be a few seconds old.
 }
@@ -2591,9 +2601,8 @@ function askWhosHere() {
 function bringGames() {
   const gamesFrom = people => people.flatMap(name => ownedGames(group, name)).filter((game, index, all) => all.indexOf(game) === index);
   const has = (games, game) => games.some(other => same(other) === same(game));
-  // Under the names they have now, so a renamed game doesn't look new. One that was added since does.
-  const known = knownGames && currentNames(group, knownGames.map(([name]) => name), knownGames);
-  const before = gamesFrom(broughtBy).filter(game => !known || has(known, game));
+  // A game that was added since is new, whoever owns it.
+  const before = gamesFrom(broughtBy).filter(game => !knownGames || knownGames.some(([name]) => name === game));
   const now = gamesFrom(here);
   onTable = onTable.filter(game => !has(before, game) || has(now, game));
   onTable.push(...now.filter(game => !has(before, game) && !has(onTable, game)));
@@ -2833,6 +2842,12 @@ let asking = false;
 
 async function pollVote() {
   if (document.hidden || !group || asking) return;
+  if ($('#picker').open && !voteShowing()) { // They're choosing from the games, so those have to be right too.
+    asking = true;
+    await catchUp();
+    asking = false;
+    return;
+  }
   if (!voteShowing() && ++quietTicks < 4) return;
   quietTicks = 0;
   asking = true;

@@ -365,7 +365,7 @@ dialog::backdrop { background: #2b1740b3; }
 .grid-head h3 { margin: 0 0 10px; }
 .grid-scroll { container-type: inline-size; margin: 10px -22px 0; padding: 0 12px 4px 0; overflow-x: auto; }
 /* Names take only the room they need and the squares share the rest. It scrolls sideways only when there are too many people to fit. */
-.rival-grid { --names: clamp(max(78px, min(27px + var(--word) * 8px, 136px)), 100cqw - var(--people) * 45px, 136px); display: grid; grid-template-columns: fit-content(var(--names)) repeat(var(--people), minmax(max(26px, var(--longest) * 5.8px), 1fr)); gap: 4px 3px; min-width: max-content; }
+.rival-grid { --names: clamp(max(78px, min(27px + var(--word), 136px)), 100cqw - var(--people) * 45px, 136px); display: grid; grid-template-columns: fit-content(var(--names)) repeat(var(--people), minmax(max(26px, var(--longest) * 5.8px), 1fr)); gap: 4px 3px; min-width: max-content; }
 .rival-grid tbody, .rival-grid tr { display: contents; }
 .rival-grid th[scope=row] { position: sticky; z-index: 1; left: 0; display: flex; align-items: center; padding: 0 5px 0 22px; background: var(--paper); font-size: 14px; font-weight: 800; line-height: 1.15; text-align: left; overflow-wrap: anywhere; box-shadow: 0 3px var(--paper), 0 -3px var(--paper); }
 .rival-grid th { padding: 0; }

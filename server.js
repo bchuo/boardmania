@@ -30,6 +30,38 @@ function text(value, max) {
   return typeof value === 'string' ? value.trim().slice(0, max) : '';
 }
 
+const PHOTOS_PER_PLAY = 6;
+const PHOTO_BYTES = 900_000;
+// The free plan's database holds 500 MB. Photos stop well before that, so there's always room to log games.
+const PHOTO_ROOM = 400_000_000;
+
+// Reads a photo and takes out the notes a camera leaves in it, like where it was taken. The page already
+// draws a fresh copy without them, so this is for anything that slips through.
+async function readPhoto(request) {
+  const refuse = (status, message) => { throw Object.assign(new Error(message), { status }); };
+  if (Number(request.headers.get('Content-Length')) > PHOTO_BYTES) refuse(413, 'That photo is too large.');
+  const bytes = new Uint8Array(await request.arrayBuffer());
+  if (bytes.length > PHOTO_BYTES) refuse(413, 'That photo is too large.');
+  const broken = () => refuse(400, 'That isn’t a photo we can use.');
+  if (bytes[0] !== 0xff || bytes[1] !== 0xd8) broken();
+  const kept = [bytes.subarray(0, 2)];
+  let at = 2;
+  // A JPEG is a row of labelled parts, and the picture itself starts at the one labelled DA.
+  while (bytes[at + 1] !== 0xda) {
+    const size = 2 + bytes[at + 2] * 256 + bytes[at + 3];
+    if (bytes[at] !== 0xff || !(size >= 4) || at + size >= bytes.length) broken();
+    const label = bytes[at + 1];
+    // Of the notes, only the ones about how to show the colors stay.
+    const colors = label === 0xe0 || label === 0xee || (label === 0xe2 && String.fromCharCode(...bytes.subarray(at + 4, at + 15)) === 'ICC_PROFILE');
+    const note = (label >= 0xe0 && label <= 0xef) || label === 0xfe;
+    if (!note || colors) kept.push(bytes.subarray(at, at + size));
+    at += size;
+  }
+  if (bytes[at] !== 0xff) broken();
+  kept.push(bytes.subarray(at));
+  return new Uint8Array(await new Blob(kept).arrayBuffer());
+}
+
 // Checks a game from the page. Throws a 400 with the reason if something is off.
 function readPlay(body) {
   const check = (ok, message) => { if (!ok) throw Object.assign(new Error(message), { status: 400 }); };
@@ -174,13 +206,14 @@ async function findGroup(db, key) {
 // because that may be the same thing.
 async function readGroup(db, { id, name, canEdit, viewKey }) {
   const plays = await readPlays(db, id);
-  const [games, pieces, ratings, changes, owners, players] = await db.batch([
+  const [games, pieces, ratings, changes, owners, players, photos] = await db.batch([
     db.prepare('SELECT name_key, tags, name, lowest_wins FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
     db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
     db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
     db.prepare('SELECT game, name FROM owners WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT name FROM players WHERE group_id = ? ORDER BY position').bind(id),
+    db.prepare('SELECT id, play_id AS play FROM photos WHERE group_id = ? ORDER BY position').bind(id),
   ]);
   return {
     name,
@@ -195,6 +228,8 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     owners: owners.results,
     // Only the ones someone added. The others are in the plays, or own a game.
     players: players.results,
+    // Only which game each one belongs to. The page asks for the pictures one by one.
+    photos: photos.results,
   };
 }
 
@@ -208,6 +243,8 @@ function noteChange(db, groupId, playId, kind, body) {
 }
 
 const changesOf = (db, groupId, playId) => db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? AND play_id = ? ORDER BY position').bind(groupId, playId);
+
+const photosOf = (db, groupId, playId) => db.prepare('SELECT id, play_id AS play FROM photos WHERE group_id = ? AND play_id = ? ORDER BY position').bind(groupId, playId);
 
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 const playedIn = (play, name) => play.players.some(player => sameName(player, name));
@@ -275,14 +312,46 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/edit-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/edit-game|\/add-players|\/remove-player|\/owners|\/photos\/([a-f0-9]{24})|\/plays(?:\/([a-f0-9]{24})(?:\/photos\/([a-f0-9]{24}))?)?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
   const { id } = group;
+  const [, , pictureId, playInUrl, photoId] = match;
 
   if (method === 'GET' && url.pathname.endsWith(match[1])) {
     return send(200, await readGroup(db, group));
+  }
+  if (method === 'GET' && pictureId) {
+    // As text, because D1 hands over raw bytes as a long list of numbers, which is slow to read.
+    const photo = await db.prepare('SELECT hex(jpeg) AS jpeg FROM photos WHERE group_id = ? AND id = ?').bind(id, pictureId).first();
+    if (!photo) return send(404, { error: 'That photo was removed.' });
+    // A photo never changes, so a phone only has to fetch it once.
+    return new Response(Uint8Array.fromHex(photo.jpeg), { headers: { ...headers, 'Content-Type': 'image/jpeg', 'Cache-Control': 'private, max-age=31536000, immutable' } });
+  }
+  if (method === 'PUT' && photoId) {
+    const jpeg = await readPhoto(request);
+    const { results, meta } = await db.prepare('SELECT 1 FROM plays WHERE group_id = ? AND id = ?').bind(id, playInUrl).run();
+    if (!results.length) return send(404, { error: 'Play not found.' });
+    if (meta.size_after > PHOTO_ROOM) return send(507, { error: 'There’s no room for more photos. Remove some old ones first.' });
+    // One statement, so two friends adding photos at once can't go over the limit, or add one to a game that was just removed.
+    // The page picks the id, so a retry after a lost reply doesn't add it twice.
+    const [, saved] = await db.batch([
+      db.prepare(`INSERT INTO photos (group_id, play_id, id, jpeg) SELECT ?1, ?2, ?3, unhex(?4)
+        WHERE EXISTS (SELECT 1 FROM plays WHERE group_id = ?1 AND id = ?2) AND (SELECT COUNT(*) FROM photos WHERE group_id = ?1 AND play_id = ?2) < ?5
+        ON CONFLICT (group_id, id) DO NOTHING`).bind(id, playInUrl, photoId, jpeg.toHex(), PHOTOS_PER_PLAY),
+      photosOf(db, id, playInUrl),
+    ]);
+    if (!saved.results.some(photo => photo.id === photoId)) return send(409, { error: `A game can have up to ${PHOTOS_PER_PLAY} photos.` });
+    return send(200, { photos: saved.results });
+  }
+  // Removing one that's gone already is fine: a friend may have been first.
+  if (method === 'DELETE' && photoId) {
+    const [, left] = await db.batch([
+      db.prepare('DELETE FROM photos WHERE group_id = ? AND play_id = ? AND id = ?').bind(id, playInUrl, photoId),
+      photosOf(db, id, playInUrl),
+    ]);
+    return send(200, { photos: left.results });
   }
   if (method === 'POST' && url.pathname.endsWith('/rename')) {
     const name = text((await readBody(request))?.name, 60);
@@ -302,13 +371,13 @@ async function handle(request, db) {
       .bind(id, playId, JSON.stringify(details)), noteChange(db, id, playId, 'logged', body), ...tags, ...scoring, changesOf(db, id, playId)]);
     return send(201, { ...withPlaces({ id: playId, places: [], ...details }), changes: saved.at(-1).results });
   }
-  if (method === 'PUT' && match[2]) {
+  if (method === 'PUT' && playInUrl) {
     const body = await readBody(request);
     const details = readPlay(body);
     const tags = body.tags === undefined ? null : readTags(body.tags);
     const scoring = body.lowestWins === undefined ? [] : [saveScoring(db, id, details.game, readScoring(body.lowestWins))];
     const plays = await readPlays(db, id);
-    const before = plays.find(play => play.id === match[2]);
+    const before = plays.find(play => play.id === playInUrl);
     if (!before) return send(404, { error: 'Play not found.' });
     // A page that was opened before notes existed doesn't send them, so keep what's there.
     if (body.note === undefined) details.note = before.note;
@@ -318,7 +387,7 @@ async function handle(request, db) {
     // Where the new name has a rating too, that one stays if the game is still played, and is a leftover if not.
     const clash = plays.some(play => sameName(play.game, details.game)) ? 'IGNORE' : 'REPLACE';
     const updates = [
-      db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, match[2]),
+      db.prepare('UPDATE plays SET details = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(details), id, playInUrl),
       ...(corrected ? [db.prepare(`UPDATE OR ${clash} ratings SET game = ? WHERE group_id = ? AND game = ?`).bind(details.game.toLowerCase(), id, before.game.toLowerCase())] : []),
     ];
     // The page says when the old name was only a typo. Then its place on the list and its owners move along too.
@@ -330,24 +399,25 @@ async function handle(request, db) {
         db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ?').bind(id, names[1]));
     }
     // Saving without changing anything, or again after a lost reply, isn't worth a mention.
-    const same = Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
-    const saved = await db.batch([...updates, ...scoring, ...(same ? [] : [noteChange(db, id, match[2], 'changed', body)]), changesOf(db, id, match[2])]);
+    // Photos are sent on their own, so the page says when they change.
+    const same = body.photosChanged !== true && Object.keys(details).every(key => JSON.stringify(details[key]) === JSON.stringify(before[key]));
+    const saved = await db.batch([...updates, ...scoring, ...(same ? [] : [noteChange(db, id, playInUrl, 'changed', body)]), changesOf(db, id, playInUrl)]);
     if (!saved[0].meta.changes) return send(404, { error: 'Play not found.' });
     if (tags) await saveTags(db, id, details.game, tags, { onlyIfNone: true }).run();
-    return send(200, { ...withPlaces({ id: match[2], ...details }), changes: saved.at(-1).results });
+    return send(200, { ...withPlaces({ id: playInUrl, ...details }), changes: saved.at(-1).results });
   }
   // Changes only what happened, so whatever a friend is changing about the game at the same moment stays.
-  if (method === 'PATCH' && match[2]) {
+  if (method === 'PATCH' && playInUrl) {
     const body = await readBody(request);
     if (typeof body?.note !== 'string') return send(400, { error: 'Invalid request.' });
-    const find = async () => (await readPlays(db, id)).find(play => play.id === match[2]);
+    const find = async () => (await readPlays(db, id)).find(play => play.id === playInUrl);
     const note = text(body.note, 500);
     const before = await find();
     if (!before) return send(404, { error: 'Play not found.' });
     const [{ meta }, ...rest] = await db.batch([
-      db.prepare("UPDATE plays SET details = json_set(details, '$.note', ?) WHERE group_id = ? AND id = ?").bind(note, id, match[2]),
-      ...(note === before.note ? [] : [noteChange(db, id, match[2], 'changed', body)]),
-      changesOf(db, id, match[2]),
+      db.prepare("UPDATE plays SET details = json_set(details, '$.note', ?) WHERE group_id = ? AND id = ?").bind(note, id, playInUrl),
+      ...(note === before.note ? [] : [noteChange(db, id, playInUrl, 'changed', body)]),
+      changesOf(db, id, playInUrl),
     ]);
     const play = meta.changes && await find();
     if (!play) return send(404, { error: 'Play not found.' });
@@ -490,10 +560,11 @@ async function handle(request, db) {
     await renamePlayer(db, id, plays, from, to, taken);
     return send(200, await readGroup(db, group));
   }
-  if (method === 'DELETE' && match[2]) {
+  if (method === 'DELETE' && playInUrl) {
     const [{ meta }] = await db.batch([
-      db.prepare('DELETE FROM plays WHERE group_id = ? AND id = ?').bind(id, match[2]),
-      db.prepare('DELETE FROM changes WHERE group_id = ? AND play_id = ?').bind(id, match[2]),
+      db.prepare('DELETE FROM plays WHERE group_id = ? AND id = ?').bind(id, playInUrl),
+      db.prepare('DELETE FROM changes WHERE group_id = ? AND play_id = ?').bind(id, playInUrl),
+      db.prepare('DELETE FROM photos WHERE group_id = ? AND play_id = ?').bind(id, playInUrl),
     ]);
     return meta.changes ? send(200, { ok: true }) : send(404, { error: 'Play not found.' });
   }

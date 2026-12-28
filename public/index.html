@@ -156,7 +156,9 @@
         <p id="tie-hint" class="tie-hint"></p>
         <div id="joint-tiles" class="endings" role="radiogroup" aria-labelledby="tie-hint" hidden></div>
         <div id="ending-tiles" class="endings" role="group" aria-label="Or it ended another way"></div>
-        <div class="extras"><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button></div>
+        <div class="extras"><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button><button id="add-photos" class="link" type="button">Add photos</button></div>
+        <input id="photo-files" type="file" accept="image/*" multiple hidden>
+        <ul id="draft-photos" class="photos" aria-label="Photos"></ul>
         <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div><p id="log-scoring-title" class="scoring-title">Who wins?</p><div id="log-scoring" class="chips" role="group" aria-labelledby="log-scoring-title"></div></fieldset>
         <div id="note-box" class="note-box" hidden><label for="note">What happened?</label><textarea id="note" maxlength="500" rows="3" placeholder="Everyone ganged up on Sam"></textarea></div>
         <label for="date">Played on</label>
@@ -178,16 +180,24 @@
     <ul id="play-players" class="play-players"></ul>
     <p id="play-note" class="play-note"></p>
     <button id="play-note-edit" class="link edits" type="button"></button>
-    <form id="play-note-form" class="play-note-form" novalidate hidden>
+    <form id="play-note-form" class="play-note-form" data-kept novalidate hidden>
       <label for="play-note-text">What happened?</label>
       <textarea id="play-note-text" maxlength="500" rows="5" aria-describedby="play-note-error"></textarea>
       <p id="play-note-error" class="error" role="alert"></p>
       <div class="actions"><button id="play-note-save" class="button" type="submit">Save</button><button id="play-note-cancel" class="link" type="button">Cancel</button></div>
     </form>
+    <ul id="play-photos" class="photos" aria-label="Photos"></ul>
     <ul id="play-history" class="play-history"></ul>
     <p id="play-error" class="error" role="alert"></p>
     <div id="play-actions" class="actions edits"><button id="play-edit" class="link edits" type="button">Change this game</button><button id="play-remove" class="link edits" type="button">Remove this game</button></div>
     <div id="play-confirm" class="actions" hidden><p>Remove it for everyone? This can’t be undone.</p><button id="play-remove-yes" class="button danger" type="button">Yes, remove it</button><button id="play-remove-no" class="link" type="button">Keep it</button></div>
+  </dialog>
+
+  <dialog id="photo" class="photo" aria-label="Photos">
+    <button id="photo-close" class="icon-button" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button>
+    <div id="photo-strip" class="photo-strip" tabindex="0" role="group" aria-label="Photos, scroll sideways for more"></div>
+    <button id="photo-before" class="icon-button" type="button" aria-label="Photo before"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button>
+    <button id="photo-next" class="icon-button" type="button" aria-label="Next photo"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 4l8 8-8 8"/></svg></button>
   </dialog>
 
   <dialog id="players" class="card" aria-labelledby="players-title">
@@ -320,13 +330,13 @@
     <form id="here-form" novalidate>
       <h2 id="here-title" tabindex="-1">Who’s here?</h2>
       <p>We’ll get their games on the table.</p>
-      <div id="here-tiles" class="tiles" role="group" aria-labelledby="here-title"></div>
+      <div id="here-tiles" class="tiles" data-kept role="group" aria-labelledby="here-title"></div>
       <div class="actions"><button class="button" type="submit">See the games</button><button id="here-skip" class="link" type="button">Skip</button></div>
     </form>
     <form id="picker-form" novalidate hidden>
       <h2 id="picker-title" tabindex="-1">Can’t decide?</h2>
       <p id="picker-words"></p>
-      <div id="picker-chips" class="chips" role="group" aria-labelledby="picker-title"></div>
+      <div id="picker-chips" class="chips" data-kept role="group" aria-labelledby="picker-title"></div>
       <label for="picker-game">Another game</label>
       <div class="add-row"><input id="picker-game" maxlength="80" autocomplete="off" enterkeyhint="done" aria-describedby="picker-error"><button id="picker-add" class="button quiet" type="button">Add</button></div>
       <p id="picker-error" class="error" role="alert"></p>
@@ -394,6 +404,12 @@
       <p id="replace-error" class="error" role="alert"></p>
       <div class="actions"><button id="replace-yes" class="button" type="button">Yes, make a new link</button><button id="replace-no" class="link" type="button">Keep this one</button></div>
     </div>
+  </dialog>
+
+  <dialog id="leave" class="card" aria-labelledby="leave-title">
+    <h2 id="leave-title" tabindex="-1">Leave without saving?</h2>
+    <p>You’ll lose what you just filled in.</p>
+    <div class="actions"><button id="leave-no" class="button" type="button">Keep going</button><button id="leave-yes" class="link" type="button">Leave</button></div>
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>

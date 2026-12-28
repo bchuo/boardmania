@@ -825,6 +825,61 @@ test('ratings follow a corrected game name', async () => {
   assert.equal((await correct('00000000-0000-4000-8000-000000000000', 'Go')).status, 404);
 });
 
+test('photos belong to a game, lose their location, and go when it goes', async () => {
+  const group = await newGroup();
+  const part = (label, words) => Buffer.concat([Buffer.from([0xff, label, 0, words.length + 2]), Buffer.from(words)]);
+  const start = Buffer.from([0xff, 0xd8]);
+  const picture = Buffer.concat([part(0xdb, 'table'), Buffer.from([0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9])]);
+  const jpeg = Buffer.concat([start, part(0xe0, 'JFIF'), part(0xe1, 'Exif GPS 52.37'), part(0xe2, 'ICC_PROFILE P3'), part(0xe2, 'MPF GPS'), part(0xfe, 'at home'), picture]);
+  const clean = Buffer.concat([start, part(0xe0, 'JFIF'), part(0xe2, 'ICC_PROFILE P3'), picture]);
+  const photo = number => String(number).padStart(24, '0');
+  const send = async (url, method = 'PUT', body = jpeg) => {
+    const response = await fetch(address + url, { method, ...(method === 'PUT' ? { body } : {}) });
+    return { status: response.status, data: await response.json() };
+  };
+  const play = { game: 'Azul', date: '2027-01-02', players: ['Alex', 'Sam'], winners: ['Alex'] };
+  const { data: { id } } = await request(`${group}/plays`, 'POST', play);
+  const { data: { id: other } } = await request(`${group}/plays`, 'POST', play);
+  const photos = `${group}/plays/${id}/photos`;
+
+  assert.deepEqual(await send(`${photos}/${photo(1)}`), { status: 200, data: { photos: [{ id: photo(1), play: id }] } });
+  assert.equal((await send(`${photos}/${photo(1)}`)).data.photos.length, 1); // Again after a lost reply.
+  const { data } = await request(group);
+  assert.deepEqual(data.photos, [{ id: photo(1), play: id }]);
+
+  // Everyone with a link can see it, and only the play-along link can change it.
+  const watch = `/api/groups/${data.viewKey}`;
+  for (const link of [group, watch]) {
+    const response = await fetch(`${address}${link}/photos/${photo(1)}`);
+    assert.equal(response.headers.get('content-type'), 'image/jpeg');
+    assert.deepEqual(Buffer.from(await response.arrayBuffer()), clean);
+  }
+  assert.equal((await send(`${watch}/plays/${id}/photos/${photo(2)}`)).status, 403);
+  assert.equal((await send(`${watch}/plays/${id}/photos/${photo(1)}`, 'DELETE')).status, 403);
+  assert.equal((await fetch(`${address}${await newGroup()}/photos/${photo(1)}`)).status, 404);
+
+  // Only photos, not too large, and only for a game that's there.
+  for (const bad of ['', '<svg onload="alert(1)">', jpeg.subarray(0, 30), Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 0, 0, 0])]) assert.equal((await send(`${photos}/${photo(2)}`, 'PUT', bad)).status, 400);
+  assert.equal((await send(`${photos}/${photo(2)}`, 'PUT', Buffer.concat([jpeg, Buffer.alloc(900000)]))).status, 413);
+  assert.equal((await send(`${group}/plays/${photo(9)}/photos/${photo(2)}`)).status, 404);
+  assert.equal((await send(`${photos}/${photo(2)}`, 'PUT', Buffer.concat([jpeg, Buffer.alloc(800000)]))).status, 200);
+
+  for (const number of [3, 4, 5, 6]) assert.equal((await send(`${photos}/${photo(number)}`)).status, 200);
+  assert.equal((await send(`${photos}/${photo(7)}`)).status, 409);
+  assert.equal((await send(`${photos}/${photo(6)}`)).status, 200); // A retry still counts as saved.
+  assert.equal((await send(`${group}/plays/${other}/photos/${photo(8)}`)).status, 200);
+  assert.deepEqual((await send(`${photos}/${photo(3)}`, 'DELETE')).data.photos.map(entry => entry.id), [1, 2, 4, 5, 6].map(photo));
+  assert.equal((await send(`${photos}/${photo(3)}`, 'DELETE')).status, 200);
+
+  // Changing only the photos is still a change.
+  assert.deepEqual((await request(`${group}/plays/${id}`, 'PUT', { ...play, by: 'Sam' })).changes.map(change => change.kind), ['logged']);
+  assert.deepEqual((await request(`${group}/plays/${id}`, 'PUT', { ...play, by: 'Sam', photosChanged: true })).changes.map(change => change.kind), ['logged', 'changed']);
+
+  await request(`${group}/plays/${id}`, 'DELETE');
+  assert.deepEqual((await request(group)).data.photos, [{ id: photo(8), play: other }]);
+  assert.equal((await fetch(`${address}${group}/photos/${photo(1)}`)).status, 404);
+});
+
 test('every file the page asks for is served', async () => {
   const publicDir = path.join(root, 'public');
   const page = fs.readFileSync(path.join(publicDir, 'index.html'), 'utf8');

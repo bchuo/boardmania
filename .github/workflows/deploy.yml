@@ -1,0 +1,38 @@
+name: Deploy
+
+# Tests main and puts it online after every merge. Needs two repository secrets:
+# CLOUDFLARE_API_TOKEN and CLOUDFLARE_ACCOUNT_ID. The README says how to make them.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency: deploy # One at a time, so an older version can't land on top of a newer one.
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Deploy
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          WRANGLER_SEND_METRICS: 'false'
+        # These logs are public, so hide the app's address and any email address in them.
+        run: |
+          set -o pipefail
+          npm run deploy 2>&1 | sed -uE 's/[A-Za-z0-9.-]+\.workers\.dev/[address]/g; s/[^[:space:]"<(]+@[^[:space:]">)]+\.[A-Za-z]+/[email]/g'

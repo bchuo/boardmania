@@ -150,49 +150,7 @@ function ordinal(place) {
   return `${place}${['th', 'st', 'nd', 'rd'][place] || 'th'}`;
 }
 
-// Counts places the usual way: after two people in 1st, the next one is 3rd.
-function rankPlaces(places) {
-  return places.map(place => 1 + places.filter(other => other < place).length);
-}
-
-// Works out the finishing order from the scores, if the winners have the best ones. Best can be highest or lowest.
-// Someone with the same score as the winner lost a tiebreaker, so they come right after.
-function placesFromScores(players, winners, scores) {
-  const won = new Set(winners.map(same));
-  if (!won.size || scores.length !== players.length || scores.includes(null)) return [];
-  for (const points of [scores.map(score => -score), scores]) {
-    const best = Math.min(...points);
-    if (players.every((name, index) => !won.has(same(name)) || points[index] === best)) {
-      return rankPlaces(points.map((value, index) => (won.has(same(players[index])) ? -Infinity : value)));
-    }
-  }
-  return [];
-}
-
-// The places a game was saved with, for the players it has now, or [] if they don't fit who won.
-function savedPlaces(players, winners, before) {
-  const won = new Set(winners.map(same));
-  const places = players.map(name => placeOf(before, name));
-  return places.every((place, index) => place !== null && (place === 1) === won.has(same(players[index]))) ? rankPlaces(places) : [];
-}
-
-// Everyone's place when a game is saved, or [] if nobody can tell. `before` is the game as it was, when changing one:
-// places that were picked by hand stay until the scores say otherwise.
-function finishingOrder(players, winners, scores, before) {
-  if (!winners.length || players.length < 2) return [];
-  const won = new Set(winners.map(same));
-  const saved = before ? savedPlaces(players, winners, before) : [];
-  const scoreBefore = name => before.scores[before.players.findIndex(player => same(player) === same(name))] ?? null;
-  if (saved.length && players.every((name, index) => scoreBefore(name) === scores[index])) return saved;
-  const found = placesFromScores(players, winners, scores);
-  if (found.length) return found;
-  // With one person left there's nothing to work out.
-  if (players.length - won.size < 2) return rankPlaces(players.map(name => (won.has(same(name)) ? 1 : 2)));
-  const byHand = saved.length && before.places.join() !== placesFromScores(before.players, before.winners, before.scores).join();
-  return byHand ? saved : [];
-}
-
-// Where someone finished, or null if nobody wrote the order down. An older server doesn't send places.
+// Where someone finished, or null if nobody can tell. The server works places out from the scores.
 function placeOf(play, name) {
   return play.places?.[play.players.findIndex(player => same(player) === same(name))] ?? null;
 }

@@ -92,49 +92,8 @@ test('wins are counted for every type a game has', () => {
   assert.deepEqual(stats.winsByTag(group, 'Alexandria'), []);
 });
 
-test('a finishing order can come from the scores, whichever way they count', () => {
-  const players = ['Sam', 'Kim', 'Lee'];
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [10, 30, 20]), [3, 1, 2]);
-  assert.deepEqual(stats.placesFromScores(players, ['Sam'], [10, 30, 20]), [1, 3, 2]); // Golf: the lowest wins.
-  assert.deepEqual(stats.placesFromScores(players, ['Sam', 'Kim'], [30, 30, 20]), [1, 1, 3]);
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [30, 30, 20]), [2, 1, 3]); // Kim won the tiebreaker.
-  assert.deepEqual(stats.placesFromScores(players, ['Sam', 'Kim'], [30, 20, 10]), []); // A tie needs equal scores.
-  assert.deepEqual(stats.placesFromScores(players, ['Lee'], [10, 30, 20]), []); // The scores don't explain the win.
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [10, 30, null]), []);
-  assert.deepEqual(stats.placesFromScores(players, ['Kim'], [null, 0, 5]), []);
+test('places are told as 1st, 2nd, 3rd', () => {
   assert.deepEqual([1, 2, 3, 4, 11, 20].map(stats.ordinal), ['1st', '2nd', '3rd', '4th', '11th', '20th']);
-});
-
-test('places are worked out when a game is saved', () => {
-  const players = ['Sam', 'Kim', 'Lee'];
-  const none = [null, null, null];
-  assert.deepEqual(stats.finishingOrder(players, ['Kim'], [10, 30, 20]), [3, 1, 2]);
-  assert.deepEqual(stats.finishingOrder(players, ['Kim'], [null, 30, 20]), []);
-  assert.deepEqual(stats.finishingOrder(players, ['Kim'], none), []);
-  assert.deepEqual(stats.finishingOrder(players, [], [10, 30, 20]), []);
-  assert.deepEqual(stats.finishingOrder(players, players, none), [1, 1, 1]);
-  assert.deepEqual(stats.finishingOrder(players, ['Sam', 'Kim'], none), [1, 1, 3]);
-  assert.deepEqual(stats.finishingOrder(['Sam', 'Kim'], ['Kim'], [null, null]), [2, 1]);
-  assert.deepEqual(stats.finishingOrder(['Sam'], ['Sam'], [null]), []);
-});
-
-test('changing a game keeps places picked by hand until the scores say otherwise', () => {
-  const players = ['Sam', 'Kim', 'Lee', 'Alex'];
-  const none = [null, null, null, null];
-  const byHand = play('Azul', players, 1, { places: [1, 3, 2, 4] });
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], none, byHand), [1, 3, 2, 4]);
-  assert.deepEqual(stats.finishingOrder(['Alex', 'Kim', 'Sam'], ['Sam'], [null, null, null], byHand), [3, 2, 1]); // Lee wasn't there.
-  assert.deepEqual(stats.finishingOrder([...players, 'Robin'], ['Sam'], [...none, null], byHand), []);
-  assert.deepEqual(stats.finishingOrder(players, ['Kim'], none, byHand), []);
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], [9, null, null, null], byHand), [1, 3, 2, 4]);
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], [9, 8, 7, 6], byHand), [1, 2, 3, 4]);
-  const unlike = { ...byHand, scores: [9, 8, 7, 6] }; // Saved with places that don't follow the scores.
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], [9, 8, 7, 6], unlike), [1, 3, 2, 4]);
-  const byScores = play('Azul', players, 1, { scores: [9, 8, 7, 6], places: [1, 2, 3, 4] });
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], [9, 6, 7, 8], byScores), [1, 4, 3, 2]);
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], none, byScores), []);
-  const { places, ...older } = byScores; // An older server doesn't send places.
-  assert.deepEqual(stats.finishingOrder(players, ['Sam'], [9, 8, 7, 6], older), [1, 2, 3, 4]);
 });
 
 test('the average place leaves out games without an order', () => {

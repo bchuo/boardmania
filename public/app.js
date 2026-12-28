@@ -756,7 +756,6 @@ function startEdit(play) {
     ending: play.team || (play.winners.length ? '' : 'nobody'),
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
     note: play.note ?? '',
-    before: play, // how it was saved, to keep places picked by hand
   };
   openLog(play.date);
 }
@@ -1000,16 +999,13 @@ async function nextStep() {
     const by = await sign(peopleHere());
     if (draft !== saving || !$('#log').open) return; // They left while it was asking.
     showSignature();
-    const winners = players.filter(name => draft.winners.has(same(name)));
-    const scores = draftScores(players);
     const details = {
       game: draft.game,
       date: $('#date').value,
       players,
-      winners,
+      winners: players.filter(name => draft.winners.has(same(name))),
       team: draft.ending === 'nobody' ? '' : draft.ending,
-      scores,
-      places: finishingOrder(players, winners, scores, draft.before),
+      scores: draftScores(players),
       note: $('#note').value.trim().slice(0, 500),
     };
     if (details.scores.every(value => value === null)) details.scores = []; // How the server keeps a game without scores.
@@ -1803,7 +1799,7 @@ function renderRivals() {
     }));
     return line;
   }));
-  $('#grid-hint').textContent = by === 'place' ? 'Read across. It counts who finished higher, in games with a finishing order or where one of them won.' : 'Read across. It counts games one of them won and the other didn’t.';
+  $('#grid-hint').textContent = by === 'place' ? 'Read across. It counts who finished higher by points, or who won if some points are missing.' : 'Read across. It counts games one of them won and the other didn’t.';
 }
 
 // Picking the same person on both sides swaps them.

@@ -248,7 +248,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -256,6 +256,12 @@ async function handle(request, db) {
 
   if (method === 'GET' && url.pathname.endsWith(match[1])) {
     return send(200, await readGroup(db, group));
+  }
+  if (method === 'POST' && url.pathname.endsWith('/rename')) {
+    const name = text((await readBody(request))?.name, 60);
+    if (!name) return send(400, { error: 'Enter a group name.' });
+    await db.prepare('UPDATE groups SET name = ? WHERE id = ?').bind(name, id).run();
+    return send(200, await readGroup(db, { ...group, name }));
   }
   if (method === 'POST' && url.pathname.endsWith('/plays')) {
     const body = await readBody(request);

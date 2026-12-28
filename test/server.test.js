@@ -139,6 +139,32 @@ test('a game can end in a tie, a team win or loss, or no winner, with optional s
   ]) assert.equal((await log(bad)).status, 400, JSON.stringify(bad));
 });
 
+test('a group can get a new name, and its links keep working', async () => {
+  const group = await newGroup();
+  const other = await newGroup();
+  await request(`${group}/plays`, 'POST', { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] });
+  const { data: start } = await request(group);
+  const watch = `/api/groups/${start.viewKey}`;
+
+  const saved = await request(`${group}/rename`, 'POST', { name: '  Thursday “Ö” crew ' });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, { ...start, name: 'Thursday “Ö” crew' });
+  assert.deepEqual((await request(group)).data, saved.data);
+  assert.equal((await request(watch)).data.name, 'Thursday “Ö” crew');
+  assert.equal((await request(other)).data.name, 'The Table');
+
+  for (const name of ['  ', undefined, 7]) assert.equal((await request(`${group}/rename`, 'POST', { name })).status, 400);
+  assert.equal((await request(`${watch}/rename`, 'POST', { name: 'Mine' })).status, 403);
+  assert.equal((await request(group)).data.name, 'Thursday “Ö” crew');
+  assert.equal((await request(`${group}/rename`, 'POST', { name: 'x'.repeat(80) })).data.name.length, 60);
+
+  // A replaced link can't rename it any more, and the new one can.
+  const key = randomBytes(24).toString('hex');
+  await request(`${group}/new-link`, 'POST', { key });
+  assert.equal((await request(`${group}/rename`, 'POST', { name: 'Old link' })).status, 404);
+  assert.equal((await request(`/api/groups/${key}/rename`, 'POST', { name: 'New link' })).data.name, 'New link');
+});
+
 test('renaming a player updates every game, and two entries can be merged', async () => {
   const [group, other] = [await newGroup(), await newGroup()];
   const rename = (from, to, merge) => request(`${group}/rename-player`, 'POST', { from, to, merge });

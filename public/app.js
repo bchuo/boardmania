@@ -489,6 +489,7 @@ function render() {
   $('#player-piece').disabled = watching();
   $('#open-rivals').hidden = standings(group.plays).length < 2;
   document.title = `${group.name} · Boardmania`;
+  remember(); // A friend may have changed the group's name.
   renderTagFilter();
   renderGameFilter();
   renderRace();
@@ -538,7 +539,6 @@ function enterGroup(id, data) {
   $('#period').value = 'all';
   $('#tag').value = '';
   $('#game-filter').value = '';
-  remember();
   render();
   show('group');
   toTop();
@@ -2091,6 +2091,34 @@ function rollForGame() {
   for (const landing of $('#picked-game').getAnimations()) { landing.cancel(); landing.play(); } // Rolling again keeps the name back too.
 }
 
+// ---------- The group's name ----------
+
+function editGroupName() {
+  release($('#rename-group-save'));
+  $('#rename-group-name').value = group.name;
+  $('#rename-group-error').textContent = '';
+  showPart('#rename-group-form', '#rename-group-title');
+}
+
+async function saveGroupName() {
+  const id = groupId;
+  const name = $('#rename-group-name').value.trim();
+  $('#rename-group-error').textContent = '';
+  if (!name) throw new Error('Enter a group name.');
+  if (name === group.name) return $('#rename-group').close();
+  try {
+    await saveToGroup('rename', 'POST', { name });
+  } catch (error) {
+    // The reply may be all that got lost, so look before saying anything.
+    await catchUp();
+    if (!isOpen(id) || !group) return;
+    if (group.name !== name) throw error;
+  }
+  if (!isOpen(id) || !group) return;
+  $('#rename-group').close();
+  toast(`Your group is now ${group.name}.`);
+}
+
 // ---------- Invites ----------
 
 function openInvite() {
@@ -2262,6 +2290,13 @@ $('#play-remove-no').addEventListener('click', () => { askToRemove(false); $('#p
 $('#play-remove-yes').addEventListener('click', event => busy(event.currentTarget, removePlay, error => { $('#play-error').textContent = error.message; }));
 
 $('#play-title').addEventListener('click', () => { $('#play').close(); showGame(openPlay.game); });
+
+$('#open-rename').addEventListener('click', editGroupName);
+$('#rename-group-close').addEventListener('click', () => $('#rename-group').close());
+$('#rename-group-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#rename-group-save'), saveGroupName, problemIn('#rename-group-error'));
+});
 
 $('#open-games').addEventListener('click', showGames);
 $('#games-close').addEventListener('click', () => $('#games').close());

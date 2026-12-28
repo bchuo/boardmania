@@ -99,7 +99,9 @@ label { display: block; font-weight: 800; }
 .race-side header { display: flex; align-items: center; justify-content: space-between; }
 .logo { display: grid; place-items: center; width: 44px; height: 44px; margin-left: -4px; border-radius: 12px; }
 .logo img { border-radius: 9px; box-shadow: 0 0 0 2px #fff; }
-#group-title { margin-top: 20px; }
+.group-name { display: flex; align-items: flex-start; gap: 6px; margin-top: 20px; }
+.group-name .icon-button { flex: none; margin-top: calc((1.05 * clamp(38px, 10vw, 56px) - 44px) / 2); margin-right: -8px; background: none; } /* Level with the first line. */
+.group-name .icon-button svg { stroke: var(--ink); stroke-width: 2.5; }
 .race-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; }
 .race-head h2 { font-size: 22px; }
 @media (max-width: 359px) { .race-head h2 { font-size: 19px; } } /* Leaves room for the period next to it. */

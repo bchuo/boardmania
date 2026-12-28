@@ -75,7 +75,10 @@
         <a class="logo" href="/" aria-label="Boardmania, your groups"><img src="icon.svg" alt="" width="36" height="36"></a>
         <button id="open-invite" class="button quiet" type="button">Invite friends</button>
       </header>
-      <h1 id="group-title"></h1>
+      <div class="group-name">
+        <h1 id="group-title"></h1>
+        <button id="open-rename" class="icon-button edits" type="button" aria-label="Change the group’s name"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l1-5L16 4l4 4L9 19z"/></svg></button>
+      </div>
       <p class="watching">You’re watching. This link can’t change anything.</p>
       <nav class="more" aria-label="More about this group">
         <button id="open-players" class="link" type="button">Players</button>
@@ -351,6 +354,18 @@
     <p id="recap-count" aria-live="polite"></p>
     <ul id="recap-awards" class="awards"></ul>
     <div class="actions"><button id="recap-share" class="button" type="button"></button></div>
+  </dialog>
+
+  <dialog id="rename-group" class="card" aria-labelledby="rename-group-title">
+    <div class="corner"><button id="rename-group-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
+    <form id="rename-group-form" novalidate>
+      <h2 id="rename-group-title" tabindex="-1">Change the group’s name</h2>
+      <p>Everyone sees the new name. Your links keep working.</p>
+      <label for="rename-group-name">Name</label>
+      <input id="rename-group-name" maxlength="60" autocomplete="off" enterkeyhint="done" aria-describedby="rename-group-error">
+      <p id="rename-group-error" class="error" role="alert"></p>
+      <div class="actions"><button id="rename-group-save" class="button" type="submit">Save name</button></div>
+    </form>
   </dialog>
 
   <dialog id="invite" class="card" aria-labelledby="invite-title">

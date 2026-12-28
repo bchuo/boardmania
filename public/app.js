@@ -123,6 +123,7 @@ document.addEventListener('close', ({ target }) => target.classList.remove('scro
 // Dialogs with several screens show one at a time. Opens the dialog if it isn't yet.
 function showPart(part, heading) {
   const dialog = $(part).closest('dialog');
+  arrive(dialog, part, heading);
   for (const node of dialog.children) if (node !== $('#toast') && !node.matches('.corner')) node.hidden = node !== $(part);
   dialog.setAttribute('aria-labelledby', heading.slice(1));
   if (!dialog.open) dialog.showModal();
@@ -131,7 +132,44 @@ function showPart(part, heading) {
   asSaved.set(dialog, filledIn(dialog));
 }
 
-// ---------- Tapping outside a pop-up ----------
+// ---------- Going back ----------
+
+let path = []; // the screens they came through, the one they're on last
+
+function arrive(dialog, part, heading) {
+  const at = path.findIndex(screen => screen.part === part);
+  if (at >= 0) path.length = at; // Back on a screen they came through.
+  if (['#players-all', '#games-all'].includes(part)) path = []; // Nothing comes before a list.
+  path.push({ part, heading });
+  dialog.querySelector('.close').setAttribute('aria-label', path.length > 1 ? 'Back' : 'Close');
+}
+
+document.addEventListener('close', () => { if (!$('dialog[open]')) path = []; }, true);
+
+// Draws a screen again on the way back to it, because something on it may have changed. The others just show again.
+const redraw = {
+  '#play': () => {
+    const play = group?.plays.find(({ id }) => id === openPlay.id);
+    if (play) showPlay(play); // Unless a friend removed it.
+  },
+  '#players-all': () => showPlayers(),
+  '#player-page': () => showPlayer(openPlayer.name),
+  '#player-form': () => backToEdit(),
+  '#games-all': () => showGames(),
+  '#game-page': () => showGame(openGame),
+  '#picker-form': () => { renderPicker(); showPart('#picker-form', '#picker-title'); },
+};
+
+// Back to the screen underneath: the step before in this pop-up, the pop-up it came from, or the page.
+function goBack(dialog) {
+  const saving = isSaving(dialog);
+  const before = dialog.id === 'log' ? draft.editing && !saving && { part: '#play' } : dialog.matches('#me, #leave') ? null : path.at(-2);
+  if (!before || $(before.part).closest('dialog') !== dialog) dialog.close();
+  if (before) (redraw[before.part] || (() => showPart(before.part, before.heading)))();
+}
+
+const isSaving = dialog => [...running.keys()].some(button => dialog.contains(button));
+
 
 const asSaved = new WeakMap(); // pop-up -> what its form had in it when it opened
 
@@ -154,11 +192,10 @@ function unsaved(dialog) {
   return nameTyped || filledIn(dialog) !== (asSaved.get(dialog) ?? '[]');
 }
 
-// Goes back to the screen underneath, but asks first if that would lose something.
-function tapOutside(dialog) {
-  if (!unsaved(dialog)) return dialog.close();
-  if ([...running.keys()].some(button => dialog.contains(button))) return; // It's being saved right now.
-  $('#leave-yes').onclick = () => { $('#leave').close(); dialog.close(); };
+// The X, a tap outside and Escape all go back, but ask first if that would lose something.
+function leave(dialog) {
+  if (isSaving(dialog) || !unsaved(dialog)) return goBack(dialog);
+  $('#leave-yes').onclick = () => { $('#leave').close(); goBack(dialog); };
   $('#leave').showModal();
   $('#leave-title').focus();
 }
@@ -171,9 +208,16 @@ for (const dialog of document.querySelectorAll('dialog')) {
     outside = target === dialog && (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom);
   });
   dialog.addEventListener('click', ({ target }) => {
-    if (outside && target === dialog) tapOutside(dialog);
+    // While something is being saved, only the X leaves it.
+    if (outside && target === dialog && !(isSaving(dialog) && unsaved(dialog))) leave(dialog);
     outside = false;
   });
+  dialog.addEventListener('cancel', event => {
+    if (event.target !== dialog) return;
+    event.preventDefault();
+    leave(dialog);
+  });
+  dialog.querySelector('.close')?.addEventListener('click', () => leave(dialog));
 }
 
 // The keyboard covers the bottom of the screen without telling the page, so pop-ups move up out of its way.
@@ -727,9 +771,9 @@ function fillPicker(box, chosen, shown, max) {
 // ---------- Logging a game ----------
 
 const steps = {
-  1: { title: () => 'What did you play?', next: 'Next' },
-  2: { title: game => `Who played${game}?`, next: 'Next' },
-  3: { title: game => `Who won${game}?`, next: 'Save game' },
+  1: { name: 'Game', title: () => 'What did you play?', next: 'Next' },
+  2: { name: 'Players', title: game => `Who played${game}?`, next: 'Next' },
+  3: { name: 'Winner', title: game => `Who won${game}?`, next: 'Save game' },
 };
 
 // Every change makes a new group object, so catchUp can tell that something changed.
@@ -889,8 +933,14 @@ function goToStep(step) {
   $('#log').dataset.at = step;
   $('#log-title').textContent = steps[step].title(draft.game.length <= 24 ? ` ${draft.game}` : '');
   $('#log-next').textContent = step === 3 && draft.editing ? 'Save changes' : steps[step].next;
-  $('#log-back').style.visibility = step === 1 ? 'hidden' : 'visible';
-  $('#log-die').setAttribute('aria-label', `Step ${step} of 3`);
+  $('#log-steps').replaceChildren(...Object.entries(steps).map(([number, { name }]) => {
+    const at = Number(number);
+    if (at >= step) return element(at === step ? 'strong' : 'span', '', name);
+    const button = element('button', '', name);
+    button.type = 'button';
+    button.addEventListener('click', () => goToStep(at));
+    return button;
+  }));
   logError('');
   if (step === 1) {
     const chips = [...$('#game-chips').children];
@@ -1168,6 +1218,7 @@ function showPlay(play) {
   askToRemove(false);
   release($('#play-remove-yes'));
   release($('#play-edit'));
+  arrive($('#play'), '#play');
   $('#play').showModal();
   $('#play-heading').focus();
 }
@@ -1865,7 +1916,7 @@ function editPlayer() {
 
 const renderEditPiece = () => $('#player-repiece-now').replaceChildren(piece(openPlayer.name));
 
-// From the piece, keeping a name they typed but haven't saved.
+// From a step inside it, keeping a name they typed but haven't saved.
 function backToEdit() {
   const player = playersOf(group).find(({ name }) => same(name) === same(openPlayer.name));
   if (!player) return showPlayers(); // A friend gave them another name, or took them off.
@@ -2333,7 +2384,6 @@ $('#race-more').addEventListener('click', () => { wholeRace = !wholeRace; render
 $('#nights-more').addEventListener('click', () => { nightsShown += NIGHTS_AT_A_TIME * 2; renderNights(); });
 
 $('#open-log').addEventListener('click', () => startLog());
-$('#log-back').addEventListener('click', () => goToStep(draft.step - 1));
 $('#open-scores').addEventListener('click', () => { showScores(true); $('#score-rows input').focus(); });
 $('#open-note').addEventListener('click', () => { showNote(true); $('#note').focus(); });
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
@@ -2342,7 +2392,6 @@ visualViewport.addEventListener('scroll', fitKeyboard);
 for (const kind of ['focusin', 'focusout']) document.addEventListener(kind, () => requestAnimationFrame(() => { fitKeyboard(); if (kind === 'focusin') showTyping(); }));
 document.addEventListener('scroll', () => { if (!$('dialog[open]')) pageTop = scrollY; });
 document.addEventListener('close', putPageBack, true);
-$('#log-close').addEventListener('click', () => $('#log').close());
 // After a save that seemed to fail, show whether the game made it before they log it again.
 $('#log').addEventListener('close', () => { if (draft.unsure) catchUp(); });
 $('#log-form').addEventListener('submit', event => {
@@ -2361,7 +2410,6 @@ $('#new-player').addEventListener('keydown', event => {
 
 $('#leave-no').addEventListener('click', () => $('#leave').close());
 
-$('#play-close').addEventListener('click', () => $('#play').close());
 $('#play-edit').addEventListener('click', event => busy(event.currentTarget, editPlay, error => { $('#play-error').textContent = error.message; }));
 $('#play-remove').addEventListener('click', () => { askToRemove(true); $('#play-remove-no').focus(); });
 $('#play-remove-no').addEventListener('click', () => { askToRemove(false); $('#play-remove').focus(); });
@@ -2370,24 +2418,19 @@ $('#play-remove-yes').addEventListener('click', event => busy(event.currentTarge
 $('#play-title').addEventListener('click', () => { $('#play').close(); showGame(openPlay.game); });
 
 $('#open-rename').addEventListener('click', editGroupName);
-$('#rename-group-close').addEventListener('click', () => $('#rename-group').close());
 $('#rename-group-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#rename-group-save'), saveGroupName, problemIn('#rename-group-error'));
 });
 
 $('#open-games').addEventListener('click', showGames);
-$('#games-close').addEventListener('click', () => $('#games').close());
-$('#game-back').addEventListener('click', showGames);
 $('#game-retag').addEventListener('click', editTags);
 $('#game-reown').addEventListener('click', editOwners);
 $('#game-rename').addEventListener('click', editGameName);
-$('#rename-back').addEventListener('click', () => showGame(openGame));
 $('#rename-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#rename-save'), saveGameName, problemIn('#rename-error'));
 });
-$('#owner-back').addEventListener('click', () => showGame(openGame));
 $('#owner-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#owner-save'), saveOwners, problemIn('#owner-error'));
@@ -2398,14 +2441,12 @@ $('#add-game-form').addEventListener('submit', event => {
   busy($('#add-game'), addGame, problemIn('#games-error'));
 });
 $('#stars-other').addEventListener('click', () => askWhoIAm(renderStars));
-$('#tag-back').addEventListener('click', () => showGame(openGame));
 $('#tag-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#tag-save'), saveTags, problemIn('#tag-error'));
 });
 
 $('#open-players').addEventListener('click', showPlayers);
-$('#players-close').addEventListener('click', () => $('#players').close());
 $('#players').addEventListener('close', () => {
   // A new name redraws the race, so the button that opened this may be gone. Then go to the new one.
   const at = document.activeElement;
@@ -2416,7 +2457,6 @@ $('#players').addEventListener('close', () => {
 $('#progress-game').addEventListener('change', renderProgress);
 $('#progress-by').addEventListener('change', renderProgress);
 $('#player-repiece').addEventListener('click', choosePiece);
-$('#piece-back').addEventListener('click', backToEdit);
 $('#piece-form').addEventListener('submit', event => {
   event.preventDefault();
   if ($('#piece-save').hidden) return; // Enter still submits when the button is gone.
@@ -2428,31 +2468,25 @@ $('#add-person-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#add-person'), addPeople, problemIn('#players-error'));
 });
-$('#player-others').addEventListener('click', showPlayers);
-$('#player-back').addEventListener('click', () => showPlayer(openPlayer.name));
 $('#player-form').addEventListener('submit', event => {
   event.preventDefault();
   busy($('#player-save'), savePlayer, error => { $('#player-error').textContent = error.message; });
 });
 $('#merge-yes').addEventListener('click', event => busy(event.currentTarget, () => renamePlayer(openPlayer.name, twin, true), error => { $('#merge-error').textContent = error.message; }));
-$('#merge-no').addEventListener('click', editPlayer);
+$('#merge-no').addEventListener('click', backToEdit);
 
 $('#open-rivals').addEventListener('click', showRivals);
-$('#rivals-close').addEventListener('click', () => $('#rivals').close());
 $('#rivals-by').addEventListener('change', renderRivals);
 for (const side of [0, 1]) $(`#duel-${side}`).addEventListener('change', () => pickRival(side));
 
 $('#open-picker').addEventListener('click', openPicker);
-$('#picker-close').addEventListener('click', () => $('#picker').close());
 $('#picker-add').addEventListener('click', () => { addToTable(); $('#picker-game').focus(); });
 $('#picker-game').addEventListener('keydown', event => { if (event.key === 'Enter' && addToTable()) event.preventDefault(); });
 $('#picker-form').addEventListener('submit', event => { event.preventDefault(); rollForGame(); });
 $('#picked-again').addEventListener('click', rollForGame);
-$('#picked-back').addEventListener('click', () => { renderPicker(); showPart('#picker-form', '#picker-title'); });
 $('#picked-play').addEventListener('click', () => { $('#picker').close(); startLog(picked); });
 
 $('#open-recap').addEventListener('click', openRecap);
-$('#recap-close').addEventListener('click', () => $('#recap').close());
 $('#recap-share').addEventListener('click', shareRecap);
 for (const [here, there] of RECAP_PERIOD) $(here).addEventListener('change', () => { $(there).value = $(here).value; renderRace(); renderRecap(); });
 
@@ -2467,7 +2501,6 @@ $('#invite-replace').addEventListener('click', () => {
 });
 $('#replace-no').addEventListener('click', () => showPart('#invite-link-part', '#invite-title'));
 $('#replace-yes').addEventListener('click', event => busy(event.currentTarget, replaceLink, problemIn('#replace-error')));
-$('#invite-close').addEventListener('click', () => $('#invite').close());
 
 document.addEventListener('visibilitychange', catchUp);
 window.addEventListener('online', catchUp);

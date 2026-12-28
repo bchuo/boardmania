@@ -89,14 +89,8 @@
         <button id="open-recap" class="link" type="button">Recap</button>
       </nav>
       <div id="race-head" class="race-head">
-        <h2>Who’s winning</h2>
-        <select id="period" aria-label="Count wins from">
-          <option value="all">all time</option>
-          <option value="year">this year</option>
-          <option value="lastyear">last year</option>
-          <option value="month">this month</option>
-          <option value="custom">pick dates</option>
-        </select>
+        <h2 id="race-title" tabindex="-1">Who’s winning</h2>
+        <select id="period" aria-label="Count wins from"></select>
         <div class="filters">
           <select id="tag" aria-label="Type of game" hidden></select>
           <select id="game-filter" aria-label="Game" hidden></select>
@@ -399,6 +393,23 @@
     <p id="recap-count" aria-live="polite"></p>
     <ul id="recap-awards" class="awards"></ul>
     <div class="actions"><button id="recap-share" class="button" type="button"></button></div>
+  </dialog>
+
+  <dialog id="seasons" class="card" aria-labelledby="seasons-title">
+    <div class="corner"><button id="seasons-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
+    <form id="seasons-form" novalidate>
+      <h2 id="seasons-title" tabindex="-1">Race in seasons</h2>
+      <p>Everyone starts from zero each season. Past games count for the season they were played in, and none are lost.</p>
+      <div id="season-lengths" class="kinds" role="radiogroup" aria-label="How long a season lasts">
+        <label><input type="radio" name="season" value="3"><span>3 months</span></label>
+        <label><input type="radio" name="season" value="6"><span>6 months</span></label>
+        <label><input type="radio" name="season" value="12"><span>1 year</span></label>
+        <label><input type="radio" name="season" value="0"><span>No seasons</span></label>
+      </div>
+      <p id="season-now" aria-live="polite"></p>
+      <p id="seasons-error" class="error" role="alert"></p>
+      <div class="actions"><button id="seasons-save" class="button" type="submit">Save</button></div>
+    </form>
   </dialog>
 
   <dialog id="rename-group" class="card" aria-labelledby="rename-group-title">

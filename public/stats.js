@@ -59,6 +59,26 @@ function playersOf(group) {
   return [...players.values()];
 }
 
+// The season a day falls in, when each lasts this many months. The first one of a year starts on January 1.
+function seasonOf(day, months) {
+  const [year, month] = day.split('-').map(Number);
+  const first = Math.floor((month - 1) / months) * months; // January is 0.
+  const date = (index, number) => `${day.slice(0, 4)}-${String(index + 1).padStart(2, '0')}-${String(number).padStart(2, '0')}`;
+  const last = first + months - 1;
+  const called = index => new Date(2000, index, 1).toLocaleDateString('en', { month: 'short' });
+  return {
+    start: date(first, 1),
+    end: date(last, new Date(Date.UTC(year, last + 1, 0)).getUTCDate()),
+    name: months === 12 ? String(year) : `${called(first)}–${called(last)} ${year}`,
+  };
+}
+
+// The seasons before this one that have games in them, latest first.
+function pastSeasons(plays, months, today) {
+  const seasons = new Map(plays.map(({ date }) => seasonOf(date, months)).map(season => [season.start, season]));
+  return [...seasons.values()].filter(({ end }) => end < today).sort((a, b) => b.start.localeCompare(a.start));
+}
+
 // Every game that was played, most played first.
 function gamesPlayed(plays) {
   const games = new Map();

@@ -825,6 +825,27 @@ test('ratings follow a corrected game name', async () => {
   assert.equal((await correct('00000000-0000-4000-8000-000000000000', 'Go')).status, 404);
 });
 
+test('a group can race in seasons, change their length and stop, without touching its games', async () => {
+  const { data: created } = await request('/api/groups', 'POST', { name: 'The Table' });
+  const group = `/api/groups/${created.id}`;
+  assert.equal(created.seasonMonths, 0);
+  await request(`${group}/plays`, 'POST', { game: 'Chess', date: '2026-02-28', players: ['Alex', 'Sam'], winner: 'Sam' });
+  const { plays } = (await request(group)).data;
+  for (const months of [3, 12, 6, 0, 3]) {
+    const saved = await request(`${group}/seasons`, 'PUT', { months });
+    assert.deepEqual([saved.status, saved.data.seasonMonths, saved.data.plays], [200, months, plays]);
+    assert.deepEqual((await request(group)).data, saved.data);
+  }
+  for (const months of [1, -3, '6', null, undefined]) assert.equal((await request(`${group}/seasons`, 'PUT', { months })).status, 400);
+  assert.equal((await request(`${group}/rename`, 'POST', { name: 'Table Two' })).data.seasonMonths, 3);
+
+  // The just-watch link sees them but can't change them.
+  const watch = `/api/groups/${created.viewKey}`;
+  assert.equal((await request(watch)).data.seasonMonths, 3);
+  assert.equal((await request(`${watch}/seasons`, 'PUT', { months: 6 })).status, 403);
+  assert.equal((await request(group)).data.seasonMonths, 3);
+});
+
 test('a group votes on a game, and nobody sees how it is going before they voted', async () => {
   const group = await newGroup();
   const { viewKey } = (await request(group)).data;

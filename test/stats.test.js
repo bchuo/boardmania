@@ -13,6 +13,22 @@ const play = (game, players, winners = 1, more = {}) => (
   { id: game, game, date: '2026-02-28', players, winners: players.slice(0, winners), team: '', scores: [], places: [], ...more }
 );
 
+test('a day falls in one season, whatever its length', () => {
+  assert.deepEqual(stats.seasonOf('2026-12-31', 3), { start: '2026-10-01', end: '2026-12-31', name: 'Oct–Dec 2026' });
+  assert.deepEqual(stats.seasonOf('2027-01-01', 3), { start: '2027-01-01', end: '2027-03-31', name: 'Jan–Mar 2027' });
+  assert.deepEqual(stats.seasonOf('2026-06-30', 6), { start: '2026-01-01', end: '2026-06-30', name: 'Jan–Jun 2026' });
+  assert.deepEqual(stats.seasonOf('2026-07-01', 6), { start: '2026-07-01', end: '2026-12-31', name: 'Jul–Dec 2026' });
+  assert.deepEqual(stats.seasonOf('2028-02-29', 12), { start: '2028-01-01', end: '2028-12-31', name: '2028' });
+});
+
+test('earlier seasons are the ones with games, latest first, without this one or later ones', () => {
+  const plays = ['2026-02-01', '2026-12-28', '2026-08-01', '2025-03-31', '2026-09-30', '2027-05-01'].map(date => play('Azul', ['Sam', 'Kim'], 1, { date }));
+  assert.deepEqual(stats.pastSeasons(plays, 3, '2026-12-28').map(({ name }) => name), ['Jul–Sep 2026', 'Jan–Mar 2026', 'Jan–Mar 2025']);
+  assert.deepEqual(stats.pastSeasons(plays, 12, '2026-12-31').map(({ name }) => name), ['2025']);
+  assert.deepEqual(stats.pastSeasons(plays, 12, '2027-01-01').map(({ name }) => name), ['2026', '2025']);
+  assert.deepEqual(stats.pastSeasons([], 3, '2026-12-28'), []);
+});
+
 test('games are counted once whatever their capitals, and tags belong to the game', () => {
   const group = {
     plays: [play('Azul', ['Sam', 'Kim']), play('Wingspan', ['Kim', 'Sam']), play('azul', ['Kim', 'Sam'], 1, { date: '2026-03-01' })],

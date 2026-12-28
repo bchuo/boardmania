@@ -208,6 +208,9 @@ dialog::backdrop { background: #2b1740b3; }
 .scores legend { padding: 0; font-weight: 800; }
 #places-hint { margin: 2px 0 0; font-size: 15px; }
 .scores label { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px; overflow-wrap: anywhere; }
+#log-scoring { margin: 8px 0 0; }
+#log-scoring button { min-height: 46px; font-size: 17px; }
+.scoring-title { margin: 18px 0 0; font-weight: 800; }
 .scores input { flex: none; width: 120px; color: var(--ink); }
 .add-row { display: flex; gap: 10px; }
 .add-row input { flex: 1; }
@@ -224,6 +227,7 @@ dialog::backdrop { background: #2b1740b3; }
 .close svg { stroke: var(--ink); }
 .card > p, .card h2 + p { margin-top: 8px; }
 .card input { margin-top: 16px; background-color: #f3eeff; }
+.card textarea { margin-top: 6px; background-color: #f3eeff; }
 .play-players { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
 .play-players button { display: grid; align-content: start; justify-items: center; max-width: min(100%, 170px); padding: 0; border: 0; border-radius: 12px; background: none; font-weight: 800; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .play-players em { color: var(--soft); font-size: 15px; font-style: normal; font-weight: 700; }
@@ -248,6 +252,9 @@ dialog::backdrop { background: #2b1740b3; }
 .card .tile { margin: 0; background: var(--lilac); box-shadow: none; }
 .card .tile:has(:checked) { background: var(--table); }
 .card .tile:has(:focus-visible) { outline-color: var(--ink); }
+#play-note-edit { margin: 8px 0 0 -4px; } /* Lines up with the note. */
+.play-note-form { margin-top: 18px; }
+.play-note-form .actions { margin-top: 16px; }
 #picker-chips, #me-chips { margin-top: 18px; }
 .picked { text-align: center; }
 .picked .die { width: 84px; height: 91px; }
@@ -266,7 +273,6 @@ dialog::backdrop { background: #2b1740b3; }
 .play-history:empty { display: none; }
 #game-owners:empty { display: none; }
 #players-hint, #player-owns { margin-top: 14px; }
-#owner-picker { margin-top: 14px; }
 #no-games { margin-top: 18px; }
 #games { margin-top: 16px; } /* So the stars stay put when a rating makes the page longer. */
 .watching-only #invite-words { margin-top: 8px; }
@@ -391,8 +397,17 @@ dialog::backdrop { background: #2b1740b3; }
 .log .tag-picker .chips { margin-bottom: 18px; }
 .log .tag-picker .chips button { min-height: 46px; font-size: 17px; }
 .actions { display: grid; gap: 14px; margin-top: 24px; }
+.field-hint { margin-top: 6px; color: var(--soft); font-size: 15px; }
+#add-game { width: 100%; margin-top: 16px; }
+.save-bar { position: sticky; z-index: 1; bottom: -22px; margin: 10px -22px 0; padding: 14px 22px 22px; background: var(--paper); } /* In sight however long the form is. */
+.save-bar > div { display: flex; gap: 10px; }
+.save-bar .button { flex: 1; min-height: 52px; padding: 0 14px; font-size: 19px; }
+.save-bar .quiet { background: var(--lilac); box-shadow: none; }
+.save-bar .error { margin: 0 0 12px; }
+#games { scroll-padding-bottom: 110px; }
+#game-form-back { width: 100%; }
 
-.toast { position: fixed; z-index: 5; left: 50%; top: 18px; width: max-content; max-width: calc(100% - 32px); padding: 14px 22px; border-radius: 16px; background: var(--ink); color: #fff; font: 400 19px/1.25 var(--title); text-align: center; opacity: 0; visibility: hidden; transform: translate(-50%, -90px); transition: transform .3s, opacity .3s, visibility .3s; pointer-events: none; }
+.toast { position: fixed; z-index: 5; left: 50%; top: 18px; width: max-content; max-width: calc(100% - 32px); padding: 14px 22px; border-radius: 16px; background: var(--ink); color: #fff; font: 400 19px/1.25 var(--title); text-align: center; text-wrap: balance; opacity: 0; visibility: hidden; transform: translate(-50%, -90px); transition: transform .3s, opacity .3s, visibility .3s; pointer-events: none; }
 .toast.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 @media (max-width: 639px) {
   dialog .toast { max-width: calc(100% - 156px); } /* Clear of the X. */

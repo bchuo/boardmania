@@ -76,6 +76,11 @@ function tagsOf(group, game) {
   return group.games.find(entry => entry.name === same(game))?.tags || [];
 }
 
+// Whether the lowest score wins, as in golf. An older server doesn't say.
+function lowestWins(group, game) {
+  return group.games.find(entry => entry.name === same(game))?.lowestWins === true;
+}
+
 function isTagged(group, game, tag) {
   return tagsOf(group, game).some(other => same(other) === same(tag));
 }
@@ -179,12 +184,12 @@ function ordinal(place) {
   return `${place}${['th', 'st', 'nd', 'rd'][place] || 'th'}`;
 }
 
-// Who has the most points, if that's more than one of the winners has. Winners without a score aren't checked, and
-// someone can share the top score without winning, because of tiebreakers.
-function outscored(players, winners, scores) {
+// Who has the best score, if that's better than one of the winners has. The best is the highest, or the lowest if `lowest`. Winners without a score aren't checked, and
+// someone can share the best score without winning, because of tiebreakers.
+function outscored(players, winners, scores, lowest = false) {
   const won = new Set(winners.map(same));
-  const top = Math.max(...scores.filter(score => score !== null));
-  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] < top);
+  const top = Math[lowest ? 'min' : 'max'](...scores.filter(score => score !== null));
+  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] !== top);
   return beaten ? players.filter((name, index) => scores[index] === top) : [];
 }
 
@@ -351,6 +356,35 @@ function nightAwards(group, plays, tell) {
   const games = gamesPlayed(plays);
   const played = { emoji: '🎲', title: 'What we played', who: [], headline: listNames(games.map(({ name }) => name)), words: plays.map(play => `${games.length > 1 ? `${play.game}: ` : ''}${tell(play)}.`).join(' ') };
   return [...mostWins(plays, 'Winner of the night'), played, ...titleChanges(group, plays), ...bestStory(plays)];
+}
+
+// The biggest thing a win changed, to follow "Sam wins Azul", or '' if nothing did. `plays` include the new one.
+// Rarest first: a long streak ends, someone pulls ahead of a rival, a title changes hands. Everything is worked out from
+// all the games, so one that's logged late only claims what's still true.
+function whatChanged(plays, play) {
+  const { game, players, winners, team } = play;
+  const before = plays.filter(({ id }) => id !== play.id);
+  const isIn = (names, name) => names.some(other => same(other) === same(name));
+  const losers = players.filter(name => !isIn(winners, name));
+  if (!winners.length) return '';
+  const verb = (one, many) => (winners.length === 1 ? one : many);
+
+  const [ended] = losers.map(name => ({ name, streak: streaksOf(before, name).current, now: streaksOf(plays, name).current }))
+    .filter(({ streak, now }) => streak >= 3 && !now).sort((a, b) => b.streak - a.streak);
+  if (ended) return `and ${verb('ends', 'end')} ${ended.name}’s streak of ${ended.streak}`;
+
+  // Only when they were level before. The first few wins between two people say little.
+  const [passed] = winners.length > 1 ? [] : losers.map(name => ({ name, wins: headToHead(plays, winners[0], name).wins }))
+    .filter(({ wins: [ours, theirs] }) => theirs >= 2 && ours === theirs + 1).sort((a, b) => b.wins[0] - a.wins[0]);
+  if (passed) return `and now leads ${passed.name} ${passed.wins.join('–')}`;
+
+  const holders = championsOf(before, game).map(({ name }) => name);
+  const champions = championsOf(plays, game).map(({ name }) => name);
+  const isNew = champions.some(name => !isIn(holders, name)) || champions.length < holders.length;
+  // The last game played decides the title, which may not be this one.
+  if (team || !holders.length || !isNew || champions.length !== winners.length || !champions.every(name => isIn(winners, name))) return '';
+  if (!holders.some(name => isIn(winners, name))) return `and ${verb('takes', 'take')} the title from ${holders.length > 3 ? `${holders.length} players` : listNames(holders)}`;
+  return verb('and has the title alone now', 'and now share the title');
 }
 
 // The awards for a stretch of games, leaving out any that nobody earned. `who` are the players each one is about.

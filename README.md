@@ -8,7 +8,7 @@ A mobile-friendly website for keeping score of game night. Start a group, share 
 - **Players:** add friends before their first game, so they’re ready to pick when you log one. Tap anyone to see how they do, with a spider web of how often they win each type of game and a graph of how they do in one game over time. Choose their piece’s color and shape, rename them in every game at once, or merge two entries that are the same person.
 - **Rivals:** compare two players, or see how often everyone beats everyone else. Follows the same period, type and game as the race.
 - **Pick a game:** tap who’s here to get the games they own, add or take off any, and the die chooses one. Logging it starts with the same people.
-- **Recap:** a few awards for any period, like most improved and biggest rivalry, to send to your friends.
+- **Recap:** a few awards for any period, like most improved and biggest rivalry, to send to your friends. After a game night it opens on tonight: who won, what you played and which titles changed hands. An evening lasts until 5 in the morning.
 - **Game nights:** every game by date. Tap one to see who played, who logged or changed it, to change it, or to remove it.
 
 ## Run locally

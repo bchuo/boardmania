@@ -1981,12 +1981,21 @@ function pickRival(side) {
 
 // ---------- Recap ----------
 
-// Has the same period as the race, so changing one changes the other.
+// The games of this evening, whatever type or game the race is showing.
+const tonightsPlays = () => group.plays.filter(play => eveningOf(group, play) === eveningAt());
+
+const recapOfTonight = () => $('#recap-period').value === 'tonight';
+const recapPlays = () => (recapOfTonight() ? tonightsPlays() : playsInView());
+
+// Opens on tonight if they've played. Any other period is the same as the race's, so changing one changes the other.
 function openRecap() {
   $('#recap-title').textContent = `${group.name} recap`;
-  $('#recap-period').replaceChildren(...[...$('#period').options].map(option => option.cloneNode(true)));
+  const only = element('option', '', 'tonight');
+  only.value = 'tonight';
+  $('#recap-period').replaceChildren(only, ...[...$('#period').options].map(option => option.cloneNode(true)));
   $('#recap-share').textContent = navigator.share ? 'Share it' : 'Copy it';
   for (const [here, there] of RECAP_PERIOD) $(here).value = $(there).value;
+  if (tonightsPlays().length) $('#recap-period').value = 'tonight';
   renderRecap();
   $('#recap').showModal();
   $('#recap-title').focus();
@@ -1995,22 +2004,25 @@ function openRecap() {
 const RECAP_PERIOD = [['#recap-period', '#period'], ['#recap-from', '#period-from'], ['#recap-to', '#period-to']];
 
 function recapCount(plays) {
+  if (recapOfTonight()) return plays.length ? `${count(plays.length, 'game')} played` : 'No games tonight yet.';
   const nights = new Set(plays.map(({ date }) => date)).size;
   return plays.length ? `${count(plays.length, 'game')} over ${count(nights, 'game night')}` : 'No games in this stretch.';
 }
 
 // With one game picked, it's no news which one was played most.
-const awardsInView = plays => recapAwards(group, plays).filter(({ title }) => title !== 'Most played' || !$('#game-filter').value);
+const awardsInView = plays => (recapOfTonight() ? nightAwards(group, plays, summary)
+  : recapAwards(group, plays).filter(({ title }) => title !== 'Most played' || !$('#game-filter').value));
 
 function renderRecap() {
-  const plays = playsInView();
-  $('#recap-dates').hidden = $('#period').value !== 'custom';
-  $('#recap-count').textContent = `${recapCount(plays)}${filterInWords() ? ` (${filterInWords()} only)` : ''}`;
+  const plays = recapPlays();
+  $('#recap-dates').hidden = $('#recap-period').value !== 'custom';
+  $('#recap-count').textContent = `${recapCount(plays)}${filterInWords() && !recapOfTonight() ? ` (${filterInWords()} only)` : ''}`;
   $('#recap .actions').hidden = !plays.length;
   $('#recap-awards').replaceChildren(...awardsInView(plays).map(({ title, who, headline, words }) => {
-    const item = element('li', title === 'Top of the table' ? 'top' : '');
+    const best = ['Top of the table', 'Winner of the night'].includes(title);
+    const item = element('li', best ? 'top' : '');
     const pieces = element('span', 'award-pieces');
-    pieces.append(...(who.length ? who.map(name => piece(name, title === 'Top of the table' ? 'on' : '')) : [die()]));
+    pieces.append(...(who.length ? who.map(name => piece(name, best ? 'on' : '')) : [die()]));
     const text = element('div');
     text.append(element('small', '', title), element('strong', '', headline), element('p', '', words));
     item.append(pieces, text);
@@ -2020,9 +2032,9 @@ function renderRecap() {
 
 // Leaves out the group's link, because that would let whoever reads the recap change the games.
 function recapInWords() {
-  const plays = playsInView();
+  const plays = recapPlays();
   const awards = awardsInView(plays).map(({ emoji, title, headline, words }) => `${emoji} ${title}: ${headline}. ${words}`);
-  return [`${group.name}: ${viewInWords()}`, recapCount(plays), '', ...awards].join('\n');
+  return [`${group.name}: ${recapOfTonight() ? 'Tonight' : viewInWords()}`, recapCount(plays), '', ...awards].join('\n');
 }
 
 async function shareRecap() {
@@ -2446,7 +2458,13 @@ $('#picker-back').addEventListener('click', askWhosHere);
 $('#open-recap').addEventListener('click', openRecap);
 $('#recap-close').addEventListener('click', () => $('#recap').close());
 $('#recap-share').addEventListener('click', shareRecap);
-for (const [here, there] of RECAP_PERIOD) $(here).addEventListener('change', () => { $(there).value = $(here).value; renderRace(); renderRecap(); });
+for (const [here, there] of RECAP_PERIOD) $(here).addEventListener('change', () => {
+  if (!recapOfTonight()) { // The race doesn't go by the evening.
+    $(there).value = $(here).value;
+    renderRace();
+  }
+  renderRecap();
+});
 
 $('#open-invite').addEventListener('click', openInvite);
 $('#invite-share').addEventListener('click', shareInvite);

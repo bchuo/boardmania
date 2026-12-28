@@ -257,3 +257,19 @@ test('an evening lasts until 5 in the morning', () => {
   assert.equal(evening('2026-02-20', at(28, 1)), '2026-02-20'); // An older game, logged late.
   assert.equal(stats.eveningOf({}, play('Azul', ['Sam'])), '2026-02-28'); // Nobody knows when it was logged.
 });
+
+test('the recap of an evening says who won, what was played and which titles changed hands', () => {
+  const old = [play('Azul', ['Sam', 'Kim']), play('Go', ['Lee', 'Kim'], 2), play('Root', ['Sam', 'Kim'])];
+  const tonight = [play('Azul', ['Kim', 'Sam']), play('Go', ['Kim', 'Lee']), play('Root', ['Kim', 'Sam'], 2, { note: 'Close one.' }), play('Uno', ['Kim', 'Sam'])];
+  const recap = (plays, before = old) => stats.nightAwards({ plays: [...before, ...plays] }, plays, ({ winners }) => `${winners[0]} won`).map(({ title, headline, words }) => `${title}: ${headline}: ${words}`);
+  assert.deepEqual(recap(tonight), [
+    'Winner of the night: Kim: 4 wins',
+    'What we played: Azul, Go, Root, and Uno: Azul: Kim won. Go: Kim won. Root: Kim won. Uno: Kim won.',
+    'Azul champion: Kim: Took the title from Sam',
+    'Go champion: Kim: Doesn’t share the title with Lee any more',
+    'Root champion: Kim: Now shares the title with Sam',
+    'One for the books: Root: “Close one.”',
+  ]);
+  assert.deepEqual(recap([play('Azul', ['Sam', 'Kim'])]), ['Winner of the night: Sam: 1 win', 'What we played: Azul: Sam won.']); // Sam still has it.
+  assert.deepEqual(recap([]), []);
+});

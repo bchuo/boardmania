@@ -143,9 +143,49 @@ async function findGroup(db, key) {
   return { ...group, canEdit: Boolean(group.canEdit) };
 }
 
+// ---------- The vote on tonight's game ----------
+
+const MOST_TO_VOTE_ON = 12;
+const MARKS = ['want', 'ok', 'pass'];
+
+// How often each game got each mark, in the order of the vote.
+const tallyOf = (games, ballots) => games.map((_, index) => Object.fromEntries(MARKS.map(mark => [mark, ballots.filter(({ marks }) => marks[index] === mark).length])));
+
+async function readBallots(db, groupId, voteId) {
+  const { results } = await db.prepare('SELECT name, phone, marks FROM ballots WHERE group_id = ? AND vote_id = ? ORDER BY player').bind(groupId, voteId).all();
+  return results.map(ballot => ({ ...ballot, marks: JSON.parse(ballot.marks) }));
+}
+
+// The vote that's on or was counted this evening, or null. How it's going stays a secret until the votes are counted,
+// except to a phone that has voted.
+async function readVote(db, groupId, phone) {
+  const vote = await db.prepare('SELECT id, games, at, winner, rolled FROM votes WHERE group_id = ? AND ends > ?').bind(groupId, new Date().toISOString()).first();
+  if (!vote) return null;
+  const games = JSON.parse(vote.games);
+  const ballots = await readBallots(db, groupId, vote.id);
+  const mine = phone ? ballots.filter(ballot => ballot.phone === phone) : [];
+  return {
+    ...vote,
+    games,
+    rolled: Boolean(vote.rolled),
+    voters: ballots.map(({ name }) => name),
+    mine: mine.map(({ name, marks }) => ({ name, marks })),
+    ...(mine.length || vote.winner !== null ? { tally: tallyOf(games, ballots) } : {}),
+  };
+}
+
+// Most Wants wins, fewer Passes breaks a tie, and the die settles what's left.
+function countVotes(tally) {
+  const best = Math.max(...tally.map(({ want }) => want));
+  const wanted = tally.map((marks, index) => ({ ...marks, index })).filter(({ want }) => want === best);
+  const fewest = Math.min(...wanted.map(({ pass }) => pass));
+  const left = wanted.filter(({ pass }) => pass === fewest);
+  return { winner: left[crypto.getRandomValues(new Uint32Array(1))[0] % left.length].index, rolled: left.length > 1 };
+}
+
 // Everything the page needs to draw a group. Someone who can only look never gets the key that can edit, or the id,
 // because that may be the same thing.
-async function readGroup(db, { id, name, canEdit, viewKey }) {
+async function readGroup(db, { id, name, canEdit, viewKey, phone }) {
   const plays = await readPlays(db, id);
   const [games, pieces, ratings, changes, owners, players] = await db.batch([
     db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
@@ -168,6 +208,7 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     owners: owners.results,
     // Only the ones someone added. The others are in the plays, or own a game.
     players: players.results,
+    vote: await readVote(db, id, phone),
   };
 }
 
@@ -200,8 +241,8 @@ async function renamePlayer(db, groupId, plays, from, to, taken) {
     FROM json_each(?) AS change WHERE plays.group_id = ? AND plays.id = json_extract(change.value, '$.id')`)
     .bind(JSON.stringify(changes), groupId);
   const changed = db.prepare('UPDATE changes SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase());
-  // What they own and their place among the players move along too. If both had the same, one is enough.
-  const owned = ['owners', 'players'].flatMap(table => [
+  // What they own, their place among the players and their vote move along too. If both had the same, one is enough.
+  const owned = ['owners', 'players', 'ballots'].flatMap(table => [
     db.prepare(`UPDATE OR IGNORE ${table} SET player = ?, name = ? WHERE group_id = ? AND player = ?`).bind(to.toLowerCase(), to, groupId, from.toLowerCase()),
     ...(sameName(from, to) ? [] : [db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(groupId, from.toLowerCase())]),
   ]);
@@ -218,7 +259,8 @@ async function renamePlayer(db, groupId, plays, from, to, taken) {
 
 // Gives a game a new name everywhere: every time it was played, its place on the list, types, ratings and owners.
 // The new name must be free. What an earlier game left under it gives way.
-function renameGame(db, groupId, plays, from, to) {
+async function renameGame(db, groupId, plays, from, to) {
+  const vote = await db.prepare('SELECT id, games FROM votes WHERE group_id = ?').bind(groupId).first();
   const keys = [to.toLowerCase(), groupId, from.toLowerCase()];
   // However it was written each time. Only the name is touched, so a friend can change something else at the same moment.
   const spellings = [...new Set(plays.map(play => play.game).filter(game => sameName(game, from)))];
@@ -230,6 +272,7 @@ function renameGame(db, groupId, plays, from, to) {
       WHERE group_id = ? AND name_key = ? AND tags = '[]'`).bind(...keys),
     db.prepare('UPDATE OR REPLACE games SET name_key = ?1, name = CASE WHEN name IS NULL THEN NULL ELSE ?4 END WHERE group_id = ?2 AND name_key = ?3').bind(...keys, to),
     ...['ratings', 'owners'].map(table => db.prepare(`UPDATE OR REPLACE ${table} SET game = ? WHERE group_id = ? AND game = ?`).bind(...keys)),
+    ...(vote ? [db.prepare('UPDATE votes SET games = ? WHERE group_id = ? AND id = ?').bind(JSON.stringify(JSON.parse(vote.games).map(game => (sameName(game, from) ? to : game))), groupId, vote.id)] : []),
   ]);
 }
 
@@ -248,13 +291,68 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
-  const group = match && await findGroup(db, match[1]);
-  if (!group) return send(404, NO_GROUP);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/vote|\/start-vote|\/ballot|\/count-votes|\/end-vote|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const found = match && await findGroup(db, match[1]);
+  if (!found) return send(404, NO_GROUP);
+  // A phone that voted says so with every request, so it can see how the vote is going.
+  const group = { ...found, phone: request.headers.get('X-Phone') };
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
   const { id } = group;
 
   if (method === 'GET' && url.pathname.endsWith(match[1])) {
+    return send(200, await readGroup(db, group));
+  }
+  // Only the vote, because phones ask for it every few seconds while it's on.
+  if (method === 'GET' && url.pathname.endsWith('/vote')) {
+    return send(200, { vote: await readVote(db, id, group.phone) });
+  }
+  if (method === 'POST' && url.pathname.endsWith('/start-vote')) {
+    const body = await readBody(request);
+    const games = Array.isArray(body?.games) ? body.games.map(game => text(game, 80)).filter(Boolean) : [];
+    if (games.length < 2 || new Set(games.map(game => game.toLowerCase())).size < games.length) return send(400, { error: 'Pick at least two games to vote on.' });
+    if (games.length > MOST_TO_VOTE_ON) return send(400, { error: `That’s a lot to vote on. Keep it to ${MOST_TO_VOTE_ON} games.` });
+    // Only the page knows when it's morning there. Whatever it says, a vote lasts an hour at least and a day or so at most.
+    const now = Date.now();
+    const HOUR = 3600000;
+    const ends = Math.min(Math.max(Date.parse(body.ends) || now + 12 * HOUR, now + HOUR), now + 26 * HOUR);
+    const [{ meta }] = await db.batch([
+      // A vote that was counted, or is from another day, makes room for a new one.
+      db.prepare(`INSERT INTO votes (group_id, id, games, at, ends) VALUES (?1, ?2, ?3, ?4, ?5)
+        ON CONFLICT (group_id) DO UPDATE SET id = excluded.id, games = excluded.games, at = excluded.at, ends = excluded.ends, winner = NULL, rolled = 0
+        WHERE votes.winner IS NOT NULL OR votes.ends <= ?4`).bind(id, randomId(12), JSON.stringify(games), new Date(now).toISOString(), new Date(ends).toISOString()),
+      db.prepare('DELETE FROM ballots WHERE group_id = ?1 AND vote_id <> (SELECT id FROM votes WHERE group_id = ?1)').bind(id),
+    ]);
+    if (!meta.changes) return send(409, { error: 'There’s already a vote on. Finish that one first.' });
+    return send(201, await readGroup(db, group));
+  }
+  // Voting again under the same name replaces their vote.
+  if (method === 'PUT' && url.pathname.endsWith('/ballot')) {
+    const body = await readBody(request);
+    const name = text(body?.name, 40);
+    const marks = body?.marks;
+    if (!name || !/^[a-f0-9]{24}$/.test(group.phone ?? '') || !Array.isArray(marks) || !marks.every(mark => MARKS.includes(mark))) return send(400, { error: 'Invalid request.' });
+    const { meta } = await db.prepare(`INSERT INTO ballots (group_id, player, name, vote_id, phone, marks)
+      SELECT ?1, ?2, ?3, id, ?4, ?5 FROM votes WHERE group_id = ?1 AND id = ?6 AND winner IS NULL AND ends > ?7 AND json_array_length(games) = json_array_length(?5)
+      ON CONFLICT (group_id, player) DO UPDATE SET name = excluded.name, vote_id = excluded.vote_id, phone = excluded.phone, marks = excluded.marks`)
+      .bind(id, name.toLowerCase(), name, group.phone, JSON.stringify(marks), String(body.vote), new Date().toISOString()).run();
+    if (!meta.changes) return send(409, { error: 'That vote is over.' });
+    return send(200, await readGroup(db, group));
+  }
+  // Counting again after a lost reply, or just after a friend, changes nothing.
+  if (method === 'POST' && url.pathname.endsWith('/count-votes')) {
+    const voteId = String((await readBody(request))?.vote);
+    const vote = await db.prepare('SELECT games FROM votes WHERE group_id = ? AND id = ? AND winner IS NULL AND ends > ?').bind(id, voteId, new Date().toISOString()).first();
+    if (vote) {
+      const ballots = await readBallots(db, id, voteId);
+      if (!ballots.length) return send(400, { error: 'Nobody has voted yet.' });
+      const { winner, rolled } = countVotes(tallyOf(JSON.parse(vote.games), ballots));
+      await db.prepare('UPDATE votes SET winner = ?, rolled = ? WHERE group_id = ? AND id = ? AND winner IS NULL').bind(winner, Number(rolled), id, voteId).run();
+    }
+    return send(200, await readGroup(db, group));
+  }
+  if (method === 'POST' && url.pathname.endsWith('/end-vote')) {
+    const voteId = String((await readBody(request))?.vote);
+    await db.batch(['DELETE FROM ballots WHERE group_id = ? AND vote_id = ?', 'DELETE FROM votes WHERE group_id = ? AND id = ?'].map(sql => db.prepare(sql).bind(id, voteId)));
     return send(200, await readGroup(db, group));
   }
   if (method === 'POST' && url.pathname.endsWith('/rename')) {

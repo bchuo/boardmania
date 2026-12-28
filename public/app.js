@@ -26,6 +26,7 @@ let onTable = []; // the games to choose from
 let here = []; // who's at the table tonight, in lower case
 let broughtBy = []; // whose games were ticked for them so far
 let picked = ''; // the one the die chose
+let ballot = { vote: '', marks: [], again: false }; // what they've picked in the vote so far, and whether they're changing it
 let twin = ''; // the name they may be the same person as
 let drawnOn = ''; // the day the page was last drawn, because "Today" and "this month" move on
 let toastTimer;
@@ -94,7 +95,7 @@ async function request(url, method = 'GET', body) {
   let response;
   let data;
   try {
-    response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    response = await fetch(url, { method, headers: { 'Content-Type': 'application/json', ...phoneHeader(url) }, body: body && JSON.stringify(body) });
     data = await response.json();
   } catch {
     throw new Error('Can’t reach Boardmania. Check your connection and try again.');
@@ -291,6 +292,22 @@ async function sign(names) {
   const name = await new Promise(resolve => { askWhoIAm(resolve, names, true); });
   wontSay = !name;
   return name;
+}
+
+// A secret for each group, so the server knows which votes came from this phone.
+const phoneKeys = new Map(); // for when the browser won't keep it
+
+function phoneHeader(url) {
+  const [, id] = url.match(/groups\/([a-f0-9]{48})/) || [];
+  if (!id) return {};
+  let key = phoneKeys.get(id);
+  try { key = localStorage.getItem(`boardmania.phone.${id}`) || key; } catch { /* Private browsing: it counts until they close the page. */ }
+  if (!key) {
+    key = randomId(12);
+    phoneKeys.set(id, key);
+    try { localStorage.setItem(`boardmania.phone.${id}`, key); } catch { /* The same. */ }
+  }
+  return { 'X-Phone': key };
 }
 
 // ---------- Playing pieces ----------
@@ -504,6 +521,7 @@ function render() {
   renderNights();
   refreshGames();
   refreshPlayers();
+  refreshVote();
   if ($('#recap').open) renderRecap();
   if ($('#rivals').open) { // Someone may have a new name, or be gone.
     const inGrid = $('#rival-grid').contains(document.activeElement);
@@ -2071,6 +2089,12 @@ function openPicker() {
   picked = '';
   $('#picker-game').value = '';
   $('#picker-error').textContent = '';
+  if (!tonightsVote()) return startPicking();
+  showVote();
+  pollVote(); // What's here may be a few seconds old.
+}
+
+function startPicking() {
   if (regulars().length) askWhosHere();
   else showGamesToPick(); // There's nobody to tick yet.
 }
@@ -2107,6 +2131,7 @@ function showGamesToPick() {
     : here.length ? 'Nobody here has a game to their name yet, so tap the ones you have with you.'
       : 'Tap the games you have with you and let the die choose.';
   $('#picker-back').hidden = !regulars().length;
+  release($('#picker-vote'));
   renderPicker();
   showPart('#picker-form', '#picker-title');
 }
@@ -2155,6 +2180,187 @@ function rollForGame() {
   $('#picked-game').textContent = picked;
   showPart('#picked', '#picked-game');
   for (const landing of $('#picked-game').getAnimations()) { landing.cancel(); landing.play(); } // Rolling again keeps the name back too.
+}
+
+// ---------- Voting on a game ----------
+
+const MARKS = { want: 'Want', ok: 'OK', pass: 'Pass' };
+
+// The vote that's on, or how it ended, until they've played the game that won. An older server doesn't send any.
+function tonightsVote() {
+  const { vote } = group;
+  if (!vote || vote.winner === null) return vote || null;
+  const played = (group.changes ?? []).some(({ play, kind, at }) => kind === 'logged' && at > vote.at && group.plays.some(({ id, game }) => id === play && same(game) === same(vote.games[vote.winner])));
+  return played ? null : vote;
+}
+
+const myBallot = vote => vote.mine.find(({ name }) => same(name) === same(signature()));
+
+// Which screen shows the vote now.
+function voteScreen(vote) {
+  if (vote.winner !== null) return '#vote-result';
+  return watching() || (myBallot(vote) && !ballot.again) ? '#vote-wait' : '#vote-form';
+}
+
+async function startVote() {
+  const id = groupId;
+  addToTable();
+  if (onTable.length < 2) throw new Error('Pick at least two games to vote on.');
+  try {
+    await saveToGroup('start-vote', 'POST', { games: onTable, ends: eveningEnd().toISOString() });
+  } catch (error) {
+    await catchUp(); // A friend may have been quicker, or only the reply got lost.
+    if (!isOpen(id) || !group?.vote || group.vote.winner !== null) throw error;
+  }
+  if (isOpen(id) && group && $('#picker').open && !$('#picker-form').hidden) showVote();
+}
+
+function showVote() {
+  const vote = tonightsVote();
+  if (!vote) return startPicking();
+  if (ballot.vote !== vote.id) ballot = { vote: vote.id, marks: vote.games.map(() => 'ok'), again: false };
+  const screen = voteScreen(vote);
+  for (const button of ['#vote-send', '#vote-count', '#vote-off-yes']) release($(button));
+  for (const error of ['#vote-error', '#wait-error']) $(error).textContent = '';
+  askToCallOff(false);
+  if (screen === '#vote-form') renderBallot(vote);
+  renderVote(vote);
+  showPart(screen, `${screen}-title`);
+}
+
+function renderBallot(vote) {
+  $('#ballot').replaceChildren(...vote.games.map((game, index) => {
+    const row = element('fieldset');
+    const choices = element('div', 'kinds');
+    choices.append(...Object.entries(MARKS).map(([mark, words]) => {
+      const label = element('label');
+      const input = element('input');
+      input.type = 'radio';
+      input.name = `mark-${index}`;
+      input.checked = ballot.marks[index] === mark;
+      input.addEventListener('change', () => { ballot.marks[index] = mark; });
+      label.append(input, element('span', '', words));
+      return label;
+    }));
+    row.append(element('legend', '', game), choices);
+    return row;
+  }));
+}
+
+// Everything that can change while they're looking.
+function renderVote(vote) {
+  const voted = vote.voters.length ? `${list(vote.voters)} voted.` : 'Nobody has voted yet.';
+  const me = signature();
+  const elsewhere = me && !myBallot(vote) && vote.voters.some(name => same(name) === same(me));
+  $('#vote-as').hidden = !me;
+  $('#vote-as span').textContent = elsewhere ? `${me} already voted on another phone. This replaces it.` : `Voting as ${me}.`;
+  $('#vote-voted').textContent = $('#wait-voted').textContent = voted;
+  $('#wait-hint').hidden = !watching();
+  $('#vote-count').hidden = !vote.voters.length;
+  for (const box of ['#wait-tally', '#result-tally']) $(box).replaceChildren(...(vote.tally ? tallyRows(vote) : []));
+  if (vote.winner === null) return;
+  const { want, pass } = vote.tally[vote.winner];
+  const owners = ownersOf(group, vote.games[vote.winner]);
+  $('#vote-result-title').textContent = vote.games[vote.winner];
+  $('#result-words').textContent = vote.rolled ? 'It was a tie, so the die decided.' : want ? `${want} wanted it${pass ? `, ${pass} passed` : ''}.` : 'Nobody had a favorite, and this one got the fewest passes.';
+  $('#result-owners').hidden = !owners.length;
+  $('#result-owners').textContent = `${ownedBy(owners)}.`;
+}
+
+// Best first.
+function tallyRows({ games, tally }) {
+  return games.map((game, index) => ({ game, ...tally[index] })).sort((a, b) => b.want - a.want || a.pass - b.pass).map(({ game, ...marks }) => {
+    const item = element('li');
+    const words = Object.entries(MARKS).filter(([mark]) => marks[mark]).map(([mark, name]) => `${marks[mark]} ${name}`).join(', ');
+    item.append(element('strong', '', game), element('span', '', words));
+    return item;
+  });
+}
+
+const VOTE_SCREENS = ['#vote-form', '#vote-wait', '#vote-result'];
+const voteShowing = () => $('#picker').open && VOTE_SCREENS.some(screen => !$(screen).hidden);
+
+// Shows what friends did meanwhile, without touching what they're filling in.
+function refreshVote() {
+  const vote = tonightsVote();
+  $('#vote-banner').hidden = !vote;
+  if (vote) {
+    const done = vote.winner !== null;
+    const waiting = !done && !watching() && !myBallot(vote);
+    $('#vote-banner strong').textContent = done ? `Tonight it’s ${vote.games[vote.winner]}` : waiting ? 'Vote on tonight’s game' : 'The vote is on';
+    $('#vote-banner small').textContent = done ? 'It won the vote.' : vote.voters.length ? `${count(vote.voters.length, 'vote')} so far.` : 'Nobody has voted yet.';
+  }
+  if (!voteShowing()) return;
+  if (!vote) {
+    $('#picker').close();
+    toast('That vote is over.');
+  } else if (vote.id !== ballot.vote || $(voteScreen(vote)).hidden) showVote();
+  else renderVote(vote);
+}
+
+async function sendVote() {
+  const { vote } = ballot;
+  if (!signature()) await new Promise(resolve => { askWhoIAm(resolve, regulars(), true); });
+  const name = signature();
+  if (!name || !group || group.vote?.id !== vote || !$('#picker').open) return; // A vote needs a name, so nobody votes twice.
+  const changed = ballot.again;
+  ballot.again = false; // So the reply shows how it's going.
+  try {
+    await saveToGroup('ballot', 'PUT', { vote, name, marks: ballot.marks });
+    ballot.marks = ballot.marks.map(() => 'ok'); // Someone else may vote on this phone next.
+  } catch (error) {
+    ballot.again = changed;
+    await catchUp(); // It may be over.
+    throw error;
+  }
+}
+
+function changeVote() {
+  ballot.marks = [...myBallot(group.vote).marks];
+  ballot.again = true;
+  showVote();
+}
+
+function askToCallOff(asking) {
+  $('#wait-actions').hidden = asking;
+  $('#vote-off').hidden = !asking;
+}
+
+async function callOffVote() {
+  const { id } = group.vote;
+  $('#picker').close();
+  await saveToGroup('end-vote', 'POST', { vote: id });
+  toast('The vote is off.');
+}
+
+function logVoted() {
+  const { vote } = group;
+  const people = here.length ? here : vote.voters.filter(playerCalled).map(same);
+  $('#picker').close();
+  startLog(vote.games[vote.winner], people);
+}
+
+// Asks for news of the vote: often while they're looking at one, and now and then otherwise, because a friend may start one.
+const VOTE_SECONDS = 4;
+let quietTicks = 0;
+let asking = false;
+
+async function pollVote() {
+  if (document.hidden || !group || asking) return;
+  if (!voteShowing() && ++quietTicks < 4) return;
+  quietTicks = 0;
+  asking = true;
+  const id = groupId;
+  const before = group;
+  try {
+    const { vote } = await request(`/api/groups/${id}/vote`);
+    // If something else changed meanwhile, this answer may be too old.
+    if (groupId === id && group === before && JSON.stringify(vote) !== JSON.stringify(group.vote)) {
+      group = { ...group, vote };
+      refreshVote();
+    }
+  } catch { /* The next one may get through. */ }
+  asking = false;
 }
 
 // ---------- The group's name ----------
@@ -2231,7 +2437,8 @@ function movePhone(from, to) {
   try {
     const mine = myGroups();
     if (mine.some(entry => entry.id === from)) saveMyGroups(mine.filter(entry => entry.id !== to).map(entry => (entry.id === from ? { ...entry, id: to } : entry)));
-    for (const kind of ['me', 'guest', 'table']) {
+    if (phoneKeys.has(from)) phoneKeys.set(to, phoneKeys.get(from));
+    for (const kind of ['me', 'guest', 'table', 'phone']) {
       const value = localStorage.getItem(`boardmania.${kind}.${from}`);
       if (value !== null) localStorage.setItem(`boardmania.${kind}.${to}`, value);
       localStorage.removeItem(`boardmania.${kind}.${from}`);
@@ -2442,6 +2649,21 @@ $('#picked-play').addEventListener('click', () => { $('#picker').close(); startL
 $('#here-form').addEventListener('submit', event => { event.preventDefault(); bringGames(); });
 $('#here-skip').addEventListener('click', skipWhosHere);
 $('#picker-back').addEventListener('click', askWhosHere);
+$('#picker-vote').addEventListener('click', event => busy(event.currentTarget, startVote, problemIn('#picker-error')));
+$('#vote-banner').addEventListener('click', openPicker);
+$('#vote-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#vote-send'), sendVote, problemIn('#vote-error'));
+});
+$('#vote-other').addEventListener('click', () => askWhoIAm(() => { if (group) refreshVote(); }, regulars(), true));
+$('#wait-other').addEventListener('click', () => askWhoIAm(() => { if (group) refreshVote(); }, regulars(), true));
+$('#vote-count').addEventListener('click', event => busy(event.currentTarget, () => saveToGroup('count-votes', 'POST', { vote: group.vote.id }), problemIn('#wait-error')));
+$('#vote-change').addEventListener('click', changeVote);
+$('#vote-off-ask').addEventListener('click', () => { askToCallOff(true); $('#vote-off-no').focus(); });
+$('#vote-off-no').addEventListener('click', () => { askToCallOff(false); $('#vote-off-ask').focus(); });
+$('#vote-off-yes').addEventListener('click', event => busy(event.currentTarget, callOffVote, problemIn('#wait-error')));
+$('#result-log').addEventListener('click', logVoted);
+$('#result-again').addEventListener('click', startPicking);
 
 $('#open-recap').addEventListener('click', openRecap);
 $('#recap-close').addEventListener('click', () => $('#recap').close());
@@ -2463,6 +2685,7 @@ $('#invite-close').addEventListener('click', () => $('#invite').close());
 
 document.addEventListener('visibilitychange', catchUp);
 window.addEventListener('online', catchUp);
+setInterval(pollVote, VOTE_SECONDS * 1000);
 setInterval(() => { if (group && drawnOn !== localDate()) render(); }, 60000); // Midnight passed with the page open.
 window.addEventListener('popstate', route);
 route();

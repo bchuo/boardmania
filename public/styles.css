@@ -244,6 +244,22 @@ dialog::backdrop { background: #2b1740b3; }
 .card .chips button { min-height: 44px; border-radius: 13px; background: var(--lilac); box-shadow: none; font-size: 17px; }
 .card .chips button[aria-pressed='true'] { background: var(--table); }
 .card .play-note { margin-top: 18px; padding: 14px 16px; border-radius: 16px; background: #f3eeff; overflow-wrap: anywhere; white-space: pre-line; }
+.button.second { background: var(--lilac); box-shadow: 0 5px 0 #c9b8f5; color: var(--ink); }
+.vote-banner { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 64px; margin-top: 16px; padding: 8px 18px; border: 0; border-radius: 16px; background: var(--violet); box-shadow: 0 5px 0 var(--violet-dark); color: #fff; text-align: left; }
+.vote-banner span { flex: 1; }
+.vote-banner strong { display: block; font: 400 21px/1.15 var(--title); overflow-wrap: anywhere; }
+.vote-banner small { display: block; margin-top: 2px; font-size: 15px; }
+.vote-banner::after { content: ''; flex: none; width: 10px; height: 10px; border: solid; border-width: 4px 4px 0 0; border-radius: 2px; transform: rotate(45deg); }
+.ballot { display: grid; gap: 16px; margin-top: 18px; }
+.ballot fieldset { margin: 0; padding: 0; border: 0; }
+.ballot legend { padding: 0; font: 400 20px/1.2 var(--title); overflow-wrap: anywhere; }
+.ballot .kinds { grid-template-columns: repeat(3, 1fr); margin: 6px 0 0; text-align: center; }
+.voted { margin-top: 14px; }
+.tally-list { margin-top: 18px; text-align: left; }
+.tally-list:empty { display: none; }
+.tally-list li { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; min-height: 40px; }
+.tally-list strong { font: 400 19px/1.2 var(--title); overflow-wrap: anywhere; }
+.tally-list span { flex: none; color: var(--soft); font-size: 15px; }
 #here-tiles { grid-template-columns: repeat(auto-fill, minmax(88px, 1fr)); margin: 18px 0 4px; } /* Three side by side on a phone. */
 .card .tile { margin: 0; background: var(--lilac); box-shadow: none; }
 .card .tile:has(:checked) { background: var(--table); }

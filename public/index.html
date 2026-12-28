@@ -256,8 +256,16 @@
         <ul id="all-stars" class="all-stars"></ul>
       </div>
       <p id="game-error" class="error" role="alert"></p>
-      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link edits" type="button"></button><button id="game-reown" class="link edits" type="button"></button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
+      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link edits" type="button"></button><button id="game-reown" class="link edits" type="button"></button><button id="game-rename" class="link edits" type="button">Change its name</button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
     </div>
+    <form id="rename-form" novalidate hidden>
+      <h2 id="rename-title" tabindex="-1"></h2>
+      <p>This changes it everywhere, past games too.</p>
+      <label for="rename-name">Name</label>
+      <input id="rename-name" maxlength="80" autocomplete="off" enterkeyhint="done" aria-describedby="rename-error">
+      <p id="rename-error" class="error" role="alert"></p>
+      <div class="actions"><button id="rename-save" class="button" type="submit">Save name</button><button id="rename-back" class="link" type="button">Back</button></div>
+    </form>
     <form id="tag-form" novalidate hidden>
       <h2 id="tag-title" tabindex="-1"></h2>
       <p>This counts for every time you’ve played it.</p>

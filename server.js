@@ -176,6 +176,23 @@ async function renamePlayer(db, groupId, plays, from, to) {
   ])]);
 }
 
+// Gives a game a new name everywhere: every time it was played, its place on the list, types, ratings and owners.
+// The new name must be free. What an earlier game left under it gives way.
+function renameGame(db, groupId, plays, from, to) {
+  const keys = [to.toLowerCase(), groupId, from.toLowerCase()];
+  // However it was written each time. Only the name is touched, so a friend can change something else at the same moment.
+  const spellings = [...new Set(plays.map(play => play.game).filter(game => sameName(game, from)))];
+  return db.batch([
+    db.prepare(`UPDATE plays SET details = json_set(details, '$.game', ?)
+      WHERE group_id = ? AND json_extract(details, '$.game') IN (SELECT value FROM json_each(?))`).bind(to, groupId, JSON.stringify(spellings)),
+    // Types that were picked for the new name earlier fill a gap.
+    db.prepare(`UPDATE games SET tags = COALESCE((SELECT old.tags FROM games AS old WHERE old.group_id = games.group_id AND old.name_key = ?), tags)
+      WHERE group_id = ? AND name_key = ? AND tags = '[]'`).bind(...keys),
+    db.prepare('UPDATE OR REPLACE games SET name_key = ?1, name = CASE WHEN name IS NULL THEN NULL ELSE ?4 END WHERE group_id = ?2 AND name_key = ?3').bind(...keys, to),
+    ...['ratings', 'owners'].map(table => db.prepare(`UPDATE OR REPLACE ${table} SET game = ? WHERE group_id = ? AND game = ?`).bind(...keys)),
+  ]);
+}
+
 async function handle(request, db) {
   const { method } = request;
   const url = new URL(request.url);
@@ -191,7 +208,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -265,6 +282,19 @@ async function handle(request, db) {
     if (!game) return send(400, { error: 'Enter the name of a game.' });
     const played = (await readPlays(db, id)).some(play => sameName(play.game, game)); // A friend may just have logged it.
     await db.batch([unlistGame(db, id, game), ...(played ? [] : [db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ?').bind(id, game.toLowerCase())])]);
+    return send(200, await readGroup(db, group));
+  }
+  if (method === 'POST' && url.pathname.endsWith('/rename-game')) {
+    const body = await readBody(request);
+    const from = text(body?.from, 80);
+    const to = text(body?.to, 80);
+    if (!from || !to) return send(400, { error: 'Enter the name of a game.' });
+    const plays = await readPlays(db, id);
+    const known = async game => plays.some(play => sameName(play.game, game)) || Boolean(await isListed(db, id, game));
+    if (!await known(from)) return send(404, { error: 'That game isn’t in this group any more.' });
+    // Two games can't become one this way, because nobody could tell them apart again.
+    if (!sameName(from, to) && await known(to)) return send(409, { error: `You already have ${to}. Pick another name.` });
+    await renameGame(db, id, plays, from, to);
     return send(200, await readGroup(db, group));
   }
   // Says who owns a game, or doesn't any more. Only what changed is sent, so two friends can do this at once.

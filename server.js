@@ -123,6 +123,20 @@ const unlistGame = (db, groupId, game) => db.prepare('UPDATE games SET name = NU
 
 const isListed = (db, groupId, game) => db.prepare('SELECT 1 FROM games WHERE group_id = ? AND name_key = ? AND name IS NOT NULL').bind(groupId, game.toLowerCase()).first();
 
+// Who to add to a game's owners, and who to take off. Only what changed is sent, so two friends can do this at once.
+function readOwners(body) {
+  const [add, remove] = [body?.add ?? [], body?.remove ?? []].map(names => Array.isArray(names) && names.map(name => text(name, 40)).filter(Boolean));
+  if (!add || !remove || add.length > 20 || remove.length > 20) throw Object.assign(new Error('Invalid request.'), { status: 400 });
+  return { add, remove };
+}
+
+const saveOwners = (db, groupId, game, { add, remove }) => [
+  // A game that someone owns stays on the list, even if its plays are removed.
+  ...(add.length ? [listGame(db, groupId, game)] : []),
+  ...remove.map(name => db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ? AND player = ?').bind(groupId, game.toLowerCase(), name.toLowerCase())),
+  ...add.map(name => db.prepare('INSERT INTO owners (group_id, game, player, name) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, game, player) DO NOTHING').bind(groupId, game.toLowerCase(), name.toLowerCase(), name)),
+];
+
 // Every game is one row, so two people logging at once can't overwrite each other.
 async function readPlays(db, groupId) {
   const { results } = await db.prepare('SELECT id, details FROM plays WHERE group_id = ? ORDER BY position').bind(groupId).all();
@@ -222,7 +236,7 @@ function renameGame(db, groupId, plays, from, to) {
   const keys = [to.toLowerCase(), groupId, from.toLowerCase()];
   // However it was written each time. Only the name is touched, so a friend can change something else at the same moment.
   const spellings = [...new Set(plays.map(play => play.game).filter(game => sameName(game, from)))];
-  return db.batch([
+  return [
     db.prepare(`UPDATE plays SET details = json_set(details, '$.game', ?)
       WHERE group_id = ? AND json_extract(details, '$.game') IN (SELECT value FROM json_each(?))`).bind(to, groupId, JSON.stringify(spellings)),
     // Types that were picked for the new name earlier fill a gap.
@@ -230,7 +244,7 @@ function renameGame(db, groupId, plays, from, to) {
       WHERE group_id = ? AND name_key = ? AND tags = '[]'`).bind(...keys),
     db.prepare('UPDATE OR REPLACE games SET name_key = ?1, name = CASE WHEN name IS NULL THEN NULL ELSE ?4 END WHERE group_id = ?2 AND name_key = ?3').bind(...keys, to),
     ...['ratings', 'owners'].map(table => db.prepare(`UPDATE OR REPLACE ${table} SET game = ? WHERE group_id = ? AND game = ?`).bind(...keys)),
-  ]);
+  ];
 }
 
 async function handle(request, db) {
@@ -248,7 +262,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/edit-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -307,6 +321,7 @@ async function handle(request, db) {
     if (tags) await saveTags(db, id, details.game, tags, { onlyIfNone: true }).run();
     return send(200, { ...withPlaces({ id: match[2], ...details }), changes: saved.at(-1).results });
   }
+  // Only used by pages that were opened before /edit-game existed, like /owners and /rename-game.
   if (method === 'PUT' && url.pathname.endsWith('/tags')) {
     const body = await readBody(request);
     const game = text(body?.game, 80);
@@ -314,11 +329,16 @@ async function handle(request, db) {
     await saveTags(db, id, game, readTags(body.tags)).run();
     return send(200, await readGroup(db, group));
   }
-  // Puts a game on the list before anyone has played it. Adding it again changes nothing.
+  // Puts a game on the list before anyone has played it, with its types and owners if they said. Adding it again changes nothing.
   if (method === 'POST' && url.pathname.endsWith('/add-game')) {
-    const game = text((await readBody(request))?.game, 80);
+    const body = await readBody(request);
+    const game = text(body?.game, 80);
     if (!game) return send(400, { error: 'Enter the name of a game.' });
-    await listGame(db, id, game).run();
+    const tags = readTags(body.tags ?? []);
+    const { add } = readOwners({ add: body.owners });
+    // A friend may just have added or logged it. Then the types they gave it stay.
+    const known = Boolean(await isListed(db, id, game)) || (await readPlays(db, id)).some(play => sameName(play.game, game));
+    await db.batch([listGame(db, id, game), ...(tags.length ? [saveTags(db, id, game, tags, { onlyIfNone: known })] : []), ...saveOwners(db, id, game, { add, remove: [] })]);
     return send(200, await readGroup(db, group));
   }
   // Takes it off again, with its owners. Its tags stay, and so does everything that was logged: a game that was played is always on the list.
@@ -329,17 +349,21 @@ async function handle(request, db) {
     await db.batch([unlistGame(db, id, game), ...(played ? [] : [db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ?').bind(id, game.toLowerCase())])]);
     return send(200, await readGroup(db, group));
   }
-  if (method === 'POST' && url.pathname.endsWith('/rename-game')) {
+  // Changes a game's name, types and owners together, or nothing at all. What isn't sent stays as it is.
+  if (method === 'POST' && /\/(edit|rename)-game$/.test(url.pathname)) {
     const body = await readBody(request);
     const from = text(body?.from, 80);
     const to = text(body?.to, 80);
     if (!from || !to) return send(400, { error: 'Enter the name of a game.' });
+    const tags = body.tags === undefined ? null : readTags(body.tags);
+    const owners = readOwners(body);
     const plays = await readPlays(db, id);
     const known = async game => plays.some(play => sameName(play.game, game)) || Boolean(await isListed(db, id, game));
     if (!await known(from)) return send(404, { error: 'That game isn’t in this group any more.' });
     // Two games can't become one this way, because nobody could tell them apart again.
     if (!sameName(from, to) && await known(to)) return send(409, { error: `You already have ${to}. Pick another name.` });
-    await renameGame(db, id, plays, from, to);
+    const changes = [...(from === to ? [] : renameGame(db, id, plays, from, to)), ...(tags ? [saveTags(db, id, to, tags)] : []), ...saveOwners(db, id, to, owners)];
+    if (changes.length) await db.batch(changes);
     return send(200, await readGroup(db, group));
   }
   // Adds people before they've played. Adding someone again changes nothing.
@@ -359,20 +383,15 @@ async function handle(request, db) {
     if (!played) await db.batch(['players', 'owners', 'pieces', 'ratings'].map(table => db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(id, name.toLowerCase())));
     return send(200, await readGroup(db, group));
   }
-  // Says who owns a game, or doesn't any more. Only what changed is sent, so two friends can do this at once.
+  // Says who owns a game, or doesn't any more.
   if (method === 'PUT' && url.pathname.endsWith('/owners')) {
     const body = await readBody(request);
     const game = text(body?.game, 80);
-    const [add, remove] = [body?.add ?? [], body?.remove ?? []].map(names => Array.isArray(names) && names.map(name => text(name, 40)).filter(Boolean));
-    if (!game || !add || !remove || add.length > 20 || remove.length > 20) return send(400, { error: 'Invalid request.' });
+    if (!game) return send(400, { error: 'Invalid request.' });
+    const changes = saveOwners(db, id, game, readOwners(body));
     // A friend may have taken it off, or corrected its name.
     if (!await isListed(db, id, game) && !(await readPlays(db, id)).some(play => sameName(play.game, game))) return send(404, { error: 'That game isn’t in this group any more.' });
-    if (add.length || remove.length) await db.batch([
-      // A game that someone owns stays on the list, even if its plays are removed.
-      ...(add.length ? [listGame(db, id, game)] : []),
-      ...remove.map(name => db.prepare('DELETE FROM owners WHERE group_id = ? AND game = ? AND player = ?').bind(id, game.toLowerCase(), name.toLowerCase())),
-      ...add.map(name => db.prepare('INSERT INTO owners (group_id, game, player, name) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, game, player) DO NOTHING').bind(id, game.toLowerCase(), name.toLowerCase(), name)),
-    ]);
+    if (changes.length) await db.batch(changes);
     return send(200, await readGroup(db, group));
   }
   if (method === 'PUT' && url.pathname.endsWith('/piece')) {

@@ -469,6 +469,57 @@ test('renaming a game updates every play, and everything else about it follows',
   assert.equal((await request(`/api/groups/${viewKey}/rename-game`, 'POST', { from: 'Azul', to: 'Azul 2' })).status, 403);
 });
 
+test('a game’s name, types and owners are saved together or not at all', async () => {
+  const group = await newGroup();
+  const play = { game: 'Catan', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
+  const edit = body => request(`${group}/edit-game`, 'POST', body);
+  const read = async () => (await request(group)).data;
+  await request(`${group}/plays`, 'POST', { ...play, tags: ['Dice'] });
+  await request(`${group}/plays`, 'POST', { ...play, game: 'Azul' });
+  await request(`${group}/owners`, 'PUT', { game: 'Catan', add: ['Alex'] });
+
+  const saved = await edit({ from: 'Catan', to: 'Catan Junior', tags: ['Kids', 'Trading'], add: ['Lee'], remove: ['Alex'] });
+  assert.equal(saved.status, 200);
+  assert.deepEqual(saved.data, await read());
+  assert.equal(saved.data.plays[0].game, 'Catan Junior');
+  assert.deepEqual(saved.data.games, [{ name: 'catan junior', tags: ['Kids', 'Trading'], listed: 'Catan Junior' }]);
+  assert.deepEqual(saved.data.owners, [{ game: 'catan junior', name: 'Lee' }]);
+
+  // What isn't sent stays as it is.
+  assert.deepEqual((await edit({ from: 'Catan Junior', to: 'Catan Junior', add: ['Sam'] })).data.games, saved.data.games);
+  const { data: untagged } = await edit({ from: 'catan junior', to: 'Catan', tags: [] });
+  assert.deepEqual(untagged.games, [{ name: 'catan', tags: [], listed: 'Catan' }]);
+  assert.deepEqual(untagged.owners.map(({ name }) => name), ['Lee', 'Sam']);
+
+  // One thing wrong, and nothing is saved.
+  for (const [bad, status] of [
+    [{ to: 'Azul', tags: ['Party'] }, 409], [{ to: ' ', tags: ['Party'] }, 400], [{ to: 'Root', tags: 'Party' }, 400],
+    [{ to: 'Root', tags: [...'abcdefghi'] }, 400], [{ to: 'Root', add: 'Sam' }, 400], [{ from: 'Root', to: 'Root', tags: ['War'] }, 404],
+  ]) assert.equal((await edit({ from: 'Catan', add: ['Kim'], ...bad })).status, status, JSON.stringify(bad));
+  assert.deepEqual(await read(), untagged);
+});
+
+test('a game can be added with its types and owners', async () => {
+  const group = await newGroup();
+  const add = body => request(`${group}/add-game`, 'POST', body);
+  const root = { game: 'Root', tags: ['War', 'war', 'Strategy'], owners: ['Sam', 'Lee'] };
+  const { status, data } = await add(root);
+  assert.equal(status, 200);
+  assert.deepEqual(data.games, [{ name: 'root', tags: ['War', 'Strategy'], listed: 'Root' }]);
+  assert.deepEqual(data.owners, [{ game: 'root', name: 'Lee' }, { game: 'root', name: 'Sam' }]);
+  assert.deepEqual((await add(root)).data, data); // Sent again after a lost reply.
+  assert.deepEqual((await add({ game: 'root', tags: ['Party'] })).data, data); // A friend was quicker, so their types stay.
+
+  // Types left behind by a game that was taken off give way to new ones.
+  await request(`${group}/remove-game`, 'POST', { game: 'Root' });
+  assert.deepEqual((await add({ game: 'Root', tags: ['Animals'] })).data.games, [{ name: 'root', tags: ['Animals'], listed: 'Root' }]);
+
+  for (const bad of [{ tags: 'Party' }, { tags: [...'abcdefghi'] }, { owners: 'Sam' }, { owners: Array(21).fill('Sam') }]) {
+    assert.equal((await add({ game: 'Azul', ...bad })).status, 400, JSON.stringify(bad));
+  }
+  assert.equal((await request(group)).data.games.length, 1);
+});
+
 test('places are worked out from the scores', async () => {
   const group = await newGroup();
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };
@@ -648,7 +699,7 @@ test('a view-only link shows everything and changes nothing', async () => {
     ['/plays', 'POST', azul], [`/plays/${play.id}`, 'PUT', { ...azul, game: 'Catan' }], [`/plays/${play.id}`, 'DELETE'],
     ['/tags', 'PUT', { game: 'Azul', tags: ['Tiles'] }], ['/piece', 'PUT', { name: 'Sam', color: 1, shape: 5 }],
     ['/rating', 'PUT', { name: 'Sam', game: 'Azul', stars: 5 }], ['/rename-player', 'POST', { from: 'Sam', to: 'Samuel' }], ['/new-link', 'POST', { key: 'c3'.repeat(24) }],
-    ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }], ['/owners', 'PUT', { game: 'Azul', add: ['Sam'] }],
+    ['/add-game', 'POST', { game: 'Root' }], ['/edit-game', 'POST', { from: 'Azul', to: 'Azul 2' }], ['/remove-game', 'POST', { game: 'Azul' }], ['/owners', 'PUT', { game: 'Azul', add: ['Sam'] }],
     ['/add-players', 'POST', { names: ['Kim'] }], ['/remove-player', 'POST', { name: 'Sam' }],
   ]) assert.equal((await request(view + path, method, body)).status, 403, `${method} ${path}`);
   assert.deepEqual((await request(`/api/groups/${made.id}`)).data, full);

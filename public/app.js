@@ -14,10 +14,7 @@ let openPlay = null;
 let openPlayer = null; // the player whose page is open
 let openGame = ''; // the game whose page is open
 let savingStars = false; // whether a rating is on its way
-let openTags = []; // the types picked for it so far
-let addOpenTag = null; // adds a type that's still in the box
-let openOwners = { before: [], chosen: [], sent: [] }; // its owners, the people picked so far, and changes that may or may not have been saved
-let addOpenOwner = null; // adds an owner who's still in the box
+let gameForm = null; // what's picked so far on the form for a game, a new one or one they're editing
 let newLook = null; // the color and shape they're choosing
 let wontSay = false; // they closed the question about who they are
 let iAm = { me: '', guest: '' }; // who this phone belongs to, if the browser won't keep it
@@ -158,7 +155,8 @@ function showTyping() {
   }
   // Down to the button that saves it, as long as the box and its label stay clear of the X.
   const seen = dialog.getBoundingClientRect();
-  const end = (at.closest('form') || at).getBoundingClientRect().bottom + 16;
+  const bar = at.closest('form')?.querySelector('.save-bar'); // Always in sight, so only the box has to clear it.
+  const end = bar ? box.bottom + bar.offsetHeight + 16 : (at.closest('form') || at).getBoundingClientRect().bottom + 16;
   dialog.scrollTop += Math.min(Math.max(end - seen.bottom, 0), box.top - seen.top - 98);
 }
 
@@ -1197,9 +1195,6 @@ function renderGames() {
 const ownedBy = owners => `Owned by ${list(owners)}`;
 
 function showGames() {
-  $('#add-game-name').value = '';
-  $('#games-error').textContent = '';
-  release($('#add-game'));
   renderGames();
   showPart('#games-all', '#games-title');
 }
@@ -1208,11 +1203,9 @@ function showGame(name) {
   const game = gamesOf(group).find(entry => same(entry.name) === same(name));
   if (!game) return showGames(); // A friend removed it, or the last time it was played.
   openGame = game.name;
-  const tags = tagsOf(group, openGame);
   $('#game-title').textContent = openGame;
   renderGamePlays(game);
-  $('#game-tags').replaceChildren(...tags.map(tag => element('span', '', tag)));
-  $('#game-retag').textContent = tags.length ? 'Change its types' : 'Say what type of game it is';
+  $('#game-tags').replaceChildren(...tagsOf(group, openGame).map(tag => element('span', '', tag)));
   $('#game-error').textContent = '';
   release($('#game-remove'));
   renderOwners();
@@ -1230,31 +1223,6 @@ function renderGamePlays({ plays, last }) {
 function renderOwners() {
   const owners = ownersOf(group, openGame);
   $('#game-owners').textContent = owners.length ? `${ownedBy(owners)}.` : '';
-  $('#game-reown').textContent = owners.length ? 'Change who owns it' : 'Say who owns it';
-}
-
-async function addGame() {
-  const id = groupId;
-  const typed = $('#add-game-name').value.trim();
-  if (!typed) return $('#add-game-name').focus();
-  $('#games-error').textContent = '';
-  const known = gameCalled(typed);
-  if (known) {
-    showGame(known);
-    return toast(`You already have ${known}.`);
-  }
-  // Ready for the next one straight away, because a whole shelf may follow. iPhones only keep the keyboard open during the tap.
-  const box = $('#add-game-name');
-  box.value = '';
-  box.focus();
-  try {
-    await saveToGroup('add-game', 'POST', { game: typed });
-  } catch (error) {
-    if (!box.value) box.value = typed;
-    throw error;
-  }
-  if (!isOpen(id) || !group) return;
-  toast(`${typed} is on the list.`);
 }
 
 // Only for a game nobody has played: the others are on the list because of their plays.
@@ -1360,93 +1328,126 @@ function refreshGames() {
   renderStars();
 }
 
-function editGameName() {
-  release($('#rename-save'));
-  $('#rename-title').textContent = `Change the name of ${openGame}`;
-  $('#rename-name').value = openGame;
-  $('#rename-error').textContent = '';
-  showPart('#rename-form', '#rename-title');
+// Fills in the form for a game in the group, or an empty one to add a game. `owners` are picked already.
+function fillGameForm(game = '', owners = ownersOf(group, game)) {
+  const before = { tags: tagsOf(group, game), owners: ownersOf(group, game) };
+  const form = { game, before, tags: [...before.tags], owners: [...owners], sent: { tags: false, owners: [] } };
+  // Anyone in the group can own a game, and so can someone who hasn't played yet.
+  const names = new Map();
+  for (const name of [...owners, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
+  form.addTag = fillTagPicker($('#game-tag-picker'), form.tags);
+  form.addOwner = fillPicker($('#owner-picker'), form.owners, [...names.values()], 40);
+  gameForm = form;
+  $('#game-name').value = game;
+  $('#game-form-error').textContent = '';
 }
 
-async function saveGameName() {
+function editGame() {
+  release($('#game-save'));
+  fillGameForm(openGame);
+  $('#game-form-title').textContent = `Edit ${openGame}`;
+  $('#game-name-hint').hidden = false;
+  $('#game-save').textContent = 'Save';
+  $('#game-another').hidden = true;
+  showPart('#game-form', '#game-form-title');
+}
+
+function newGame() {
+  release($('#game-save'));
+  fillGameForm();
+  $('#game-form-title').textContent = 'Add a game';
+  $('#game-name-hint').hidden = true;
+  $('#game-save').textContent = 'Add game';
+  $('#game-another').hidden = false;
+  showPart('#game-form', '#game-form-title');
+  $('#game-name').focus();
+}
+
+const isFilling = form => gameForm === form && $('#games').open && !$('#game-form').hidden;
+
+// What they filled in, with a type or owner that's still in its box. Throws if something is off.
+function readGameForm() {
+  const form = gameForm;
+  form.addTag();
+  form.addOwner();
+  $('#game-form-error').textContent = '';
+  const name = $('#game-name').value.trim();
+  if (!name) {
+    $('#game-name').focus();
+    throw new Error('Enter the name of a game.');
+  }
+  if (form.tags.length > 8) throw new Error('A game can have up to 8 types.');
+  return { form, name };
+}
+
+// `another` empties the form for the next one, because a whole shelf may follow.
+async function addGame(another) {
   const id = groupId;
-  const from = openGame;
-  const to = $('#rename-name').value.trim();
-  $('#rename-error').textContent = '';
-  if (!to) throw new Error('Enter the name of a game.');
-  if (to === from) return showGame(from);
-  const known = name => gamesOf(group).some(game => game.name === name);
+  const { form, name } = readGameForm();
+  const known = gameCalled(name);
+  if (known) throw new Error(`You already have ${known}.`);
+  const box = $('#game-name');
+  if (another) box.focus(); // iPhones only keep the keyboard open during the tap.
+  try {
+    await saveToGroup('add-game', 'POST', { game: name, tags: form.tags, owners: form.owners });
+  } catch (error) {
+    await catchUp(); // The reply may be all that got lost.
+    if (!isOpen(id) || !group) return;
+    if (!gamesOf(group).some(game => same(game.name) === same(name))) throw error;
+  }
+  if (!isOpen(id) || !group) return;
+  if (isFilling(form)) {
+    if (another) {
+      const next = box.value.trim() === name ? '' : box.value; // They may be typing it already.
+      fillGameForm('', form.owners); // One shelf often has one owner.
+      box.value = next;
+    } else showGames();
+  }
+  toast(`${name} is on the list.`);
+}
+
+async function saveGame() {
+  const id = groupId;
+  const { form, name: to } = readGameForm();
+  const { game: from, before, sent } = form;
   const taken = same(to) !== same(from) && gamesOf(group).find(({ name }) => same(name) === same(to));
   if (taken) throw new Error(`You already have ${taken.name}. Pick another name.`);
+  // Only what they changed, so what a friend changed meanwhile stays. If a reply gets lost, the next try has to say it all again, or take it back.
+  sent.tags ||= JSON.stringify(form.tags) !== JSON.stringify(before.tags);
+  const add = form.owners.filter(name => !before.owners.includes(name) || sent.owners.includes(name));
+  const remove = [...new Set([...before.owners, ...sent.owners])].filter(name => !form.owners.includes(name));
+  sent.owners = [...add, ...remove];
+  if (to === from && !sent.tags && !sent.owners.length) return showGame(from);
+  const known = name => gamesOf(group).some(game => game.name === name);
   const filtered = same($('#game-filter').value) === same(from);
-  const stillOpen = () => openGame === from && $('#games').open && !$('#rename-form').hidden;
   try {
-    await saveToGroup('rename-game', 'POST', { from, to });
+    await saveToGroup('edit-game', 'POST', { from, to, add, remove, ...(sent.tags ? { tags: form.tags } : {}) });
   } catch (error) {
     // The reply may be all that got lost, or a friend was quicker, so look before saying anything.
     const current = await catchUp();
     if (!isOpen(id) || !group) return;
     if (!current || known(from) || !known(to)) {
-      if (stillOpen()) throw error;
-      toast(`${from} may not have been changed to ${to}.`);
+      if (isFilling(form)) throw error;
+      toast(`Your changes to ${from} may not have been saved.`);
       return;
     }
   }
   if (!isOpen(id) || !group) return;
-  // What they had picked by its old name is still picked.
-  if (filtered && !$('#game-filter').value) {
-    $('#game-filter').value = to;
-    renderRace();
-    renderNights();
+  if (to !== from) {
+    // What they had picked by its old name is still picked.
+    if (filtered && !$('#game-filter').value) {
+      $('#game-filter').value = to;
+      renderRace();
+      renderNights();
+    }
+    onTable = gamesOnTheTable();
+    if (onTable.some(game => same(game) === same(from))) {
+      onTable = onTable.map(game => (same(game) === same(from) ? to : game));
+      rememberTable();
+    }
   }
-  onTable = gamesOnTheTable();
-  if (onTable.some(game => same(game) === same(from))) {
-    onTable = onTable.map(game => (same(game) === same(from) ? to : game));
-    rememberTable();
-  }
-  if (stillOpen()) showGame(to);
-  toast(`${from} is now ${to}.`);
-}
-
-function editTags() {
-  openTags = [...tagsOf(group, openGame)];
-  addOpenTag = fillTagPicker($('#game-tag-picker'), openTags);
-  release($('#tag-save'));
-  $('#tag-title').textContent = `What type of game is ${openGame}?`;
-  $('#tag-error').textContent = '';
-  showPart('#tag-form', '#tag-title');
-}
-
-async function saveTags() {
-  addOpenTag();
-  const game = openGame;
-  const tags = openTags;
-  await saveToGroup('tags', 'PUT', { game, tags });
-  if (openTags === tags && $('#games').open && !$('#tag-form').hidden) showGame(game);
-}
-
-// Anyone in the group can own a game, and so can someone who hasn't played yet.
-function editOwners() {
-  const before = ownersOf(group, openGame);
-  const names = new Map();
-  for (const name of [...before, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
-  openOwners = { before, chosen: [...before], sent: [] };
-  addOpenOwner = fillPicker($('#owner-picker'), openOwners.chosen, [...names.values()], 40);
-  release($('#owner-save'));
-  $('#owner-title').textContent = `Who owns ${openGame}?`;
-  $('#owner-error').textContent = '';
-  showPart('#owner-form', '#owner-title');
-}
-
-async function saveOwners() {
-  addOpenOwner();
-  const game = openGame;
-  const owners = openOwners;
-  const add = owners.chosen.filter(name => !owners.before.includes(name) || owners.sent.includes(name));
-  const remove = [...new Set([...owners.before, ...owners.sent])].filter(name => !owners.chosen.includes(name));
-  owners.sent = [...add, ...remove]; // If the reply gets lost, the next try has to say these again, or take them back.
-  if (add.length || remove.length) await saveToGroup('owners', 'PUT', { game, add, remove });
-  if (openOwners === owners && $('#games').open && !$('#owner-form').hidden) showGame(game);
+  if (isFilling(form)) showGame(to);
+  toast(to === from ? `${to} is up to date.` : `${from} is now ${to}.`);
 }
 
 // ---------- Players ----------
@@ -2327,31 +2328,23 @@ $('#rename-group-form').addEventListener('submit', event => {
 $('#open-games').addEventListener('click', showGames);
 $('#games-close').addEventListener('click', () => $('#games').close());
 $('#game-back').addEventListener('click', showGames);
-$('#game-retag').addEventListener('click', editTags);
-$('#game-reown').addEventListener('click', editOwners);
-$('#game-rename').addEventListener('click', editGameName);
-$('#rename-back').addEventListener('click', () => showGame(openGame));
-$('#rename-form').addEventListener('submit', event => {
+$('#game-edit').addEventListener('click', editGame);
+$('#add-game').addEventListener('click', newGame);
+$('#game-form-back').addEventListener('click', () => (gameForm.game ? showGame(gameForm.game) : showGames()));
+$('#game-form').addEventListener('submit', event => {
   event.preventDefault();
-  busy($('#rename-save'), saveGameName, problemIn('#rename-error'));
+  busy($('#game-save'), () => (gameForm.game ? saveGame() : addGame(false)), problemIn('#game-form-error'));
 });
-$('#owner-back').addEventListener('click', () => showGame(openGame));
-$('#owner-form').addEventListener('submit', event => {
+$('#game-another').addEventListener('click', () => busy($('#game-save'), () => addGame(true), problemIn('#game-form-error')));
+$('#game-name').addEventListener('keydown', event => {
+  // On a phone, Done only puts the keyboard away, because there's more to fill in under it.
+  if (event.key !== 'Enter' || !matchMedia('(hover: none)').matches) return;
   event.preventDefault();
-  busy($('#owner-save'), saveOwners, problemIn('#owner-error'));
+  event.target.blur();
 });
 $('#game-remove').addEventListener('click', event => busy(event.currentTarget, removeGame, problemIn('#game-error')));
-$('#add-game-form').addEventListener('submit', event => {
-  event.preventDefault();
-  busy($('#add-game'), addGame, problemIn('#games-error'));
-});
 $('#stars-other').addEventListener('click', () => askWhoIAm(renderStars));
 $('#me-close').addEventListener('click', () => $('#me').close());
-$('#tag-back').addEventListener('click', () => showGame(openGame));
-$('#tag-form').addEventListener('submit', event => {
-  event.preventDefault();
-  busy($('#tag-save'), saveTags, problemIn('#tag-error'));
-});
 
 $('#open-players').addEventListener('click', showPlayers);
 $('#players-close').addEventListener('click', () => $('#players').close());

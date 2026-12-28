@@ -262,7 +262,6 @@ dialog::backdrop { background: #2b1740b3; }
 .play-history:empty { display: none; }
 #game-owners:empty { display: none; }
 #players-hint, #player-owns { margin-top: 14px; }
-#owner-picker { margin-top: 14px; }
 #no-games { margin-top: 18px; }
 #games { margin-top: 16px; } /* So the stars stay put when a rating makes the page longer. */
 .watching-only #invite-words { margin-top: 8px; }
@@ -387,6 +386,15 @@ dialog::backdrop { background: #2b1740b3; }
 .log .tag-picker .chips { margin-bottom: 18px; }
 .log .tag-picker .chips button { min-height: 46px; font-size: 17px; }
 .actions { display: grid; gap: 14px; margin-top: 24px; }
+.field-hint { margin-top: 6px; color: var(--soft); font-size: 15px; }
+#add-game { width: 100%; margin-top: 16px; }
+.save-bar { position: sticky; z-index: 1; bottom: -22px; margin: 10px -22px 0; padding: 14px 22px 22px; background: var(--paper); } /* In sight however long the form is. */
+.save-bar > div { display: flex; gap: 10px; }
+.save-bar .button { flex: 1; min-height: 52px; padding: 0 14px; font-size: 19px; }
+.save-bar .quiet { background: var(--lilac); box-shadow: none; }
+.save-bar .error { margin: 0 0 12px; }
+#games { scroll-padding-bottom: 110px; }
+#game-form-back { width: 100%; }
 
 .toast { position: fixed; z-index: 5; left: 50%; top: 18px; width: max-content; max-width: calc(100% - 32px); padding: 14px 22px; border-radius: 16px; background: var(--ink); color: #fff; font: 400 19px/1.25 var(--title); text-align: center; opacity: 0; visibility: hidden; transform: translate(-50%, -90px); transition: transform .3s, opacity .3s, visibility .3s; pointer-events: none; }
 .toast.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }

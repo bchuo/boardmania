@@ -11,13 +11,11 @@ let wholeRace = false;
 let nightsShown = NIGHTS_AT_A_TIME;
 let draft = null;
 let openPlay = null;
+const unsavedNotes = new Map(); // game id -> what they were writing about it when they closed it, and the note it started from
 let openPlayer = null; // the player whose page is open
 let openGame = ''; // the game whose page is open
 let savingStars = false; // whether a rating is on its way
-let openTags = []; // the types picked for it so far
-let addOpenTag = null; // adds a type that's still in the box
-let openOwners = { before: [], chosen: [], sent: [] }; // its owners, the people picked so far, and changes that may or may not have been saved
-let addOpenOwner = null; // adds an owner who's still in the box
+let gameForm = null; // what's picked so far on the form for a game, a new one or one they're editing
 let newLook = null; // the color and shape they're choosing
 let wontSay = false; // they closed the question about who they are
 let iAm = { me: '', guest: '' }; // who this phone belongs to, if the browser won't keep it
@@ -89,7 +87,8 @@ function toast(message) {
   box.textContent = message;
   box.classList.add('on');
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => box.classList.remove('on'), 3500);
+  // Long enough to read out loud.
+  toastTimer = setTimeout(() => box.classList.remove('on'), Math.max(3500, 2000 + message.length * 80));
 }
 
 async function request(url, method = 'GET', body) {
@@ -138,8 +137,8 @@ const asSaved = new WeakMap(); // pop-up -> what its form had in it when it open
 // Everything in the form on screen that only counts once it's saved, to tell whether they changed anything.
 function filledIn(dialog) {
   if (dialog.id === 'log') {
-    const { game, tags, fresh, playing, winners, ending, scores } = draft;
-    return JSON.stringify([$('#game').value.trim() || game, tags, fresh ? [] : [...playing].sort(), [...winners].sort(), ending,
+    const { game, tags, fresh, playing, winners, ending, joint, scores, scoring } = draft;
+    return JSON.stringify([$('#game').value.trim() || game, tags, fresh ? [] : [...playing].sort(), [...winners].sort(), ending, joint, scoring,
       [...scores].filter(([, score]) => score).sort(), $('#log-tag').value, $('#new-player').value, $('#note').value, $('#date').value]);
   }
   const boxes = [...dialog.querySelectorAll('form :is(input, textarea, [aria-pressed]):not([data-kept] *)')].filter(node => node.offsetParent);
@@ -204,7 +203,8 @@ function showTyping() {
   }
   // Down to the button that saves it, as long as the box and its label stay clear of the X.
   const seen = dialog.getBoundingClientRect();
-  const end = (at.closest('form') || at).getBoundingClientRect().bottom + 16;
+  const bar = at.closest('form')?.querySelector('.save-bar'); // Always in sight, so only the box has to clear it.
+  const end = bar ? box.bottom + bar.offsetHeight + 16 : (at.closest('form') || at).getBoundingClientRect().bottom + 16;
   dialog.scrollTop += Math.min(Math.max(end - seen.bottom, 0), box.top - seen.top - 98);
 }
 
@@ -507,6 +507,7 @@ function summary(play) {
   if (team === 'won') return `${list(players)} won together`;
   const others = players.filter(name => !wonBy(play, name));
   if (winners.length === 1) return `${winners[0]} beat ${list(others)}`;
+  if (team === 'side') return `${list(winners)} won as a team, ahead of ${list(others)}`;
   return others.length ? `${list(winners)} tied, ahead of ${list(others)}` : `${list(winners)} tied`;
 }
 
@@ -724,6 +725,21 @@ function fillPicker(box, chosen, shown, max) {
   return add; // Call it before saving, for one they typed but didn't add.
 }
 
+// Asks whether the most or the fewest points win. One of the two is always picked.
+function fillScoring(box, lowest, onPick) {
+  const chips = [['Most points', false], ['Fewest points', true]].map(([words, value]) => {
+    const chip = element('button', '', words);
+    chip.type = 'button';
+    chip.setAttribute('aria-pressed', value === lowest);
+    chip.addEventListener('click', () => {
+      chips.forEach(other => other.setAttribute('aria-pressed', other === chip));
+      onPick(value);
+    });
+    return chip;
+  });
+  box.replaceChildren(...chips);
+}
+
 // ---------- Logging a game ----------
 
 const steps = {
@@ -773,7 +789,9 @@ function startLog(game = '') {
     playing: tonight(),
     winners: new Set(),
     ending: '', // or 'won', 'lost' or 'nobody', when it didn't come down to who won
+    joint: '', // or 'tie' or 'side', once they say how several people won
     scores: new Map(), // lower-case name -> what they typed
+    scoring: null, // { game, lowest } once they say whether the most or the fewest points win
     note: '',
   };
   openLog(localDate());
@@ -812,11 +830,13 @@ function startEdit(play) {
     fresh: false,
     names: [...play.players, ...regulars().filter(name => !played.has(same(name)))],
     playing: played,
-    winners: new Set(play.team ? [] : play.winners.map(same)),
-    ending: play.team || (play.winners.length ? '' : 'nobody'),
+    winners: new Set(play.team === 'won' ? [] : play.winners.map(same)),
+    ending: play.team === 'side' ? '' : play.team || (play.winners.length ? '' : 'nobody'),
+    joint: play.team === 'side' ? 'side' : play.winners.length > 1 && !play.team ? 'tie' : '',
     scores: new Map(play.scores.flatMap((score, index) => (score === null ? [] : [[same(play.players[index]), String(score)]]))),
+    scoring: null,
     note: play.note ?? '',
-    resultBefore: resultOf(play.players, play.winners, play.scores),
+    resultBefore: resultOf(play.players, play.winners, play.scores, play.team),
   };
   openLog(play.date);
   asSaved.set($('#log'), filledIn($('#log')));
@@ -906,6 +926,7 @@ function goToStep(step) {
   if (step === 3) {
     draft.fresh = false;
     renderWinnerTiles();
+    renderScoring();
     showSignature();
   }
   $('#log-page').scrollTop = 0;
@@ -937,8 +958,7 @@ function renderPlayerTiles() {
 const chosenPlayers = () => draft.names.filter(name => draft.playing.has(same(name)));
 
 // This game's players first, because one of them is probably holding the phone.
-function peopleHere() {
-  const players = chosenPlayers();
+function peopleHere(players = chosenPlayers()) {
   return [...players, ...regulars().filter(name => !players.some(player => same(player) === same(name)))];
 }
 
@@ -958,7 +978,7 @@ function renderWinnerTiles() {
     else draft.winners.delete(same(name));
     draft.ending = '';
     uncheck(endingTiles);
-    showPlacesHint();
+    showJoint();
   }));
   const endings = alone ? { lost: 'The game won', nobody: 'Just for fun' } : { won: 'We all won', lost: 'We all lost', nobody: 'Nobody won' };
   const endingTiles = Object.entries(endings).map(([ending, words]) => {
@@ -966,14 +986,14 @@ function renderWinnerTiles() {
       draft.winners.clear();
       draft.ending = checked ? ending : '';
       uncheck([...winnerTiles, ...endingTiles.filter(other => other !== node)]);
-      showPlacesHint();
+      showJoint();
     });
     return node;
   });
   $('#winner-tiles').replaceChildren(...winnerTiles);
   $('#ending-tiles').replaceChildren(...endingTiles);
   $('#tie-hint').hidden = alone;
-  showPlacesHint();
+  showJoint();
   $('#score-rows').replaceChildren(...players.map(name => {
     const label = element('label', '', name);
     const input = element('input');
@@ -989,27 +1009,79 @@ function renderWinnerTiles() {
   }));
 }
 
+// How several people won: 'tie', 'side' for a team, or '' if they haven't said. If they won this game as a team last time,
+// they probably did again.
+function jointWin() {
+  if (draft.winners.size < 2) return '';
+  const last = group?.plays.findLast(({ game, team, winners }) => same(game) === same(draft.game) && winners.length > 1 && team !== 'won');
+  return draft.joint || (last?.team === 'side' ? 'side' : '');
+}
+
+// With several winners, asks how they won. That takes the place of the other endings.
+function showJoint() {
+  const several = draft.winners.size > 1;
+  $('#tie-hint').textContent = several ? 'Did they tie, or win as a team?' : 'More than one winner? Tap them all.';
+  $('#joint-tiles').hidden = !several;
+  $('#ending-tiles').hidden = several;
+  $('#joint-tiles').replaceChildren(...Object.entries({ tie: 'They tied', side: 'They won as a team' }).map(([joint, words]) => {
+    const node = tile(words, null, jointWin() === joint, () => {
+      draft.joint = joint;
+      showPlacesHint();
+    });
+    Object.assign(node.firstChild, { type: 'radio', name: 'joint' });
+    return node;
+  }));
+  showPlacesHint();
+}
+
 // Everyone who didn't win, when somebody did.
 const runnersUp = () => (draft.winners.size ? chosenPlayers().filter(name => !draft.winners.has(same(name))) : []);
 
+// Whether the fewest points win this game: what they just said, or else what the group said before.
+// While its name is being corrected, that's what goes for the old name.
+function draftLowest() {
+  if (draft.scoring && same(draft.scoring.game) === same(draft.game)) return draft.scoring.lowest;
+  return lowestWins(group, draft.editing && !gameCalled(draft.game) ? draft.was : draft.game);
+}
+
+function renderScoring() {
+  if (!group) return; // They went back to the start.
+  fillScoring($('#log-scoring'), draftLowest(), lowest => {
+    logError('');
+    draft.scoring = { game: draft.game, lowest };
+  });
+}
+
 // Says what the scores are good for, when there is a 2nd and 3rd to work out.
 function showPlacesHint() {
-  $('#places-hint').hidden = runnersUp().length < 2;
+  $('#places-hint').hidden = runnersUp().length < 2 || jointWin() === 'side';
 }
 
 // One score per player, or null for those without one.
 const draftScores = players => players.map(name => (draft.scores.get(same(name)) ? Number(draft.scores.get(same(name))) : null));
 
 // Who won and with what scores, to tell whether an edit changed either.
-const resultOf = (players, winners, scores) => JSON.stringify(players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort());
+const resultOf = (players, winners, scores, team) => JSON.stringify([team, ...players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort()]);
 
-// What's wrong if someone has more points than a winner, or ''. A game saved like that can still get a new note or date.
+// What's wrong if someone has a better score than a winner, or ''. A game saved like that can still get a new note or date.
+// A team wins with its points together, so nobody on it needs the best.
 function scoreProblem(players) {
+  if (jointWin() === 'side') return '';
   const winners = players.filter(name => draft.winners.has(same(name)));
   const scores = draftScores(players);
-  const best = outscored(players, winners, scores);
-  if (!best.length || resultOf(players, winners, scores) === draft.resultBefore) return '';
-  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the most points. Change who won, or fix the scores.`;
+  const lowest = draftLowest();
+  const best = outscored(players, winners, scores, lowest);
+  if (!best.length || (!draft.scoring && resultOf(players, winners, scores, '') === draft.resultBefore)) return '';
+  const [most, other] = lowest ? ['fewest', 'Most'] : ['most', 'Fewest'];
+  // Maybe it's only the other way round.
+  const fix = outscored(players, winners, scores, !lowest).length ? 'Change who won, or fix the scores.' : `Change who won, fix the scores, or tap “${other} points”.`;
+  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the ${most} points. ${fix}`;
+}
+
+// How the server keeps an ending. A winning team with everyone in it beat the game.
+function teamResult(players) {
+  if (jointWin() === 'side') return draft.winners.size === players.length ? 'won' : 'side';
+  return draft.ending === 'nobody' ? '' : draft.ending;
 }
 
 function uncheck(tiles) {
@@ -1040,9 +1112,17 @@ function addPlayers() {
   return typed.length > 0;
 }
 
-function cheer({ game, players, winners, team }) {
+// What to say after a game: who won, and the biggest thing that changed.
+function cheer(play) {
+  const words = result(play);
+  const change = play.winners.length > 3 ? '' : whatChanged(group.plays, play);
+  return change ? `${words.slice(0, -1)} ${change}!` : words;
+}
+
+function result({ game, players, winners, team }) {
   if (team === 'lost') return `${game} won this time. Rematch?`;
   if (team === 'won' && players.length > 1) return `You beat ${game} together!`;
+  if (team === 'side') return winners.length > 3 ? `A team of ${winners.length} wins ${game}!` : `${list(winners)} win ${game} as a team!`;
   if (winners.length > 3) return `A ${winners.length}-way tie at ${game}!`;
   if (winners.length > 1) return `${list(winners)} tie at ${game}!`;
   return winners.length ? `${winners[0]} wins ${game}!` : `${game} is in the books.`;
@@ -1066,6 +1146,11 @@ async function nextStep() {
     goToStep(3);
   } else {
     if (!draft.winners.size && !draft.ending) return logError('Tap who won, or how it ended.');
+    if (draft.winners.size > 1 && !jointWin()) {
+      logError('Did they tie, or win as a team? Tap one.');
+      $('#joint-tiles').scrollIntoView({ block: 'center' }); // With many players it's further down.
+      return;
+    }
     const badScore = [...$('#score-rows').querySelectorAll('input')].find(input => !input.validity.valid);
     if (badScore) { logError('Scores need to be numbers.'); badScore.focus(); return; }
     const problem = scoreProblem(chosenPlayers());
@@ -1082,7 +1167,7 @@ async function nextStep() {
       date: $('#date').value,
       players,
       winners: players.filter(name => draft.winners.has(same(name))),
-      team: draft.ending === 'nobody' ? '' : draft.ending,
+      team: teamResult(players),
       scores: draftScores(players),
       note: $('#note').value.trim().slice(0, 500),
     };
@@ -1090,13 +1175,15 @@ async function nextStep() {
     // Types that only came along with a corrected name are for a new name, not for a game the group already has.
     const leftAlone = saving.carried?.join() === saving.tags.join() && gamesOf(group).some(({ name }) => same(name) === same(saving.game));
     const tags = saving.tags.length && !leftAlone && !tagsOf(group, saving.game).length ? { tags: saving.tags } : {};
+    const lowest = draftLowest();
+    const scoring = lowest === lowestWins(group, saving.game) ? {} : { lowestWins: lowest };
     // A game that was only misspelled moves to its right name on the list. Picking another game leaves the first one there.
     const misspelled = saving.editing && same(saving.game) !== same(saving.was) && alike(saving.was, saving.game) ? { misspelled: true } : {};
     const stillOpen = () => draft === saving && $('#log').open; // They may have closed it, or started another game.
     let reply;
     try {
       const plays = `/api/groups/${encodeURIComponent(id)}/plays`;
-      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, by });
+      reply = saving.editing ? await request(`${plays}/${saving.id}`, 'PUT', { ...details, ...tags, ...scoring, ...misspelled, by }) : await request(plays, 'POST', { id: saving.id, ...details, ...tags, ...scoring, by });
     } catch (error) {
       if (saving.editing && error.status === 404 && !error.noGroup) {
         if (stillOpen()) $('#log').close();
@@ -1123,7 +1210,8 @@ async function nextStep() {
     if (stillOpen()) $('#log').close();
     if (!isOpen(id)) return;
     if (!group) return openGroup(id); // They left and came back; what's loading may not have this game yet.
-    if (tags.tags) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { ...group.games.find(({ name }) => name === same(play.game)), name: same(play.game), tags: tags.tags }] };
+    const said = { ...tags, ...scoring };
+    if (Object.keys(said).length) group = { ...group, games: [...group.games.filter(({ name }) => name !== same(play.game)), { tags: [], ...group.games.find(({ name }) => name === same(play.game)), name: same(play.game), ...said }] };
     if (saving.editing) {
       const renamed = group.plays.some(entry => entry.id === play.id && same(entry.game) !== same(play.game));
       setPlays(group.plays.map(entry => (entry.id === play.id ? play : entry)), changes);
@@ -1142,7 +1230,7 @@ async function nextStep() {
 function showPlay(play) {
   openPlay = play;
   $('#play-title').textContent = play.game;
-  $('#play-date').textContent = dayName(play.date);
+  $('#play-date').textContent = `${dayName(play.date)}${play.team === 'side' ? ' · Won as a team' : ''}`;
   const finish = play.players.map((name, index) => ({ name, index, place: placeOf(play, name) })).sort((a, b) => a.place - b.place); // Without an order they stay as logged.
   $('#play-players').replaceChildren(...finish.map(({ name, index, place }) => {
     const won = wonBy(play, name);
@@ -1157,8 +1245,7 @@ function showPlay(play) {
     item.append(button);
     return item;
   }));
-  $('#play-note').hidden = !play.note;
-  $('#play-note').textContent = play.note;
+  showPlayNote();
   $('#play-history').replaceChildren(...(group.changes ?? []).filter(change => change.play === play.id).map(({ kind, name, at }) => {
     const when = new Date(at);
     const words = `${kind === 'logged' ? 'Logged' : 'Changed'} ${name ? `by ${name}, ` : ''}${onDay(localDate(when))} at ${when.toLocaleTimeString('en', { hour: 'numeric', minute: '2-digit' })}`;
@@ -1168,8 +1255,88 @@ function showPlay(play) {
   askToRemove(false);
   release($('#play-remove-yes'));
   release($('#play-edit'));
-  $('#play').showModal();
+  release($('#play-note-save'));
+  if (!$('#play').open) $('#play').showModal();
   $('#play-heading').focus();
+}
+
+// What they were writing, unless a friend has changed the note since.
+function unsavedNote({ id, note = '' }) {
+  const unsaved = unsavedNotes.get(id);
+  return unsaved?.from === note ? unsaved.text : undefined;
+}
+
+// Shows what happened, with a button to change it.
+function showPlayNote() {
+  const { note } = openPlay;
+  $('#play-note-form').hidden = true;
+  $('#play-note').hidden = !note;
+  $('#play-note').textContent = note;
+  $('#play-note-edit').hidden = false;
+  $('#play-note-edit').textContent = unsavedNote(openPlay) !== undefined ? 'Finish what you were writing' : note ? 'Edit what happened' : 'Add what happened';
+  $('#play-history').hidden = $('#play-actions').hidden = false;
+}
+
+function editPlayNote() {
+  const shown = openPlay;
+  const box = $('#play-note-text');
+  const fill = () => { box.value = unsavedNote(openPlay) ?? openPlay.note ?? ''; };
+  fill();
+  $('#play-note-error').textContent = '';
+  $('#play-note').hidden = $('#play-note-edit').hidden = $('#play-history').hidden = $('#play-actions').hidden = true;
+  $('#play-note-form').hidden = false;
+  box.focus(); // Straight away, because iPhones only open the keyboard during the tap.
+  box.setSelectionRange(box.value.length, box.value.length);
+  // A friend may have changed it since this page loaded, so start from the latest if it arrives before they type.
+  catchUp().then(() => {
+    const latest = group?.plays.find(({ id }) => id === shown.id);
+    if (openPlay !== shown || !latest || $('#play-note-form').hidden || unsavedNotes.has(shown.id) || latest.note === shown.note) return;
+    openPlay = latest;
+    fill();
+  });
+}
+
+function keepUnsavedNote() {
+  $('#play-note-error').textContent = '';
+  const { id, note: from = '' } = openPlay;
+  const { value } = $('#play-note-text');
+  if (value === from) unsavedNotes.delete(id);
+  else unsavedNotes.set(id, { from, text: value });
+}
+
+async function savePlayNote() {
+  const id = groupId;
+  const play = openPlay;
+  const note = $('#play-note-text').value.trim().slice(0, 500).trim();
+  const stillOpen = () => openPlay === play && $('#play').open && !$('#play-note-form').hidden;
+  const done = () => {
+    unsavedNotes.delete(play.id);
+    if (stillOpen()) showPlay(group.plays.find(entry => entry.id === play.id));
+    toast(note ? 'Your note is saved.' : 'The note is gone.');
+  };
+  if (note === (play.note ?? '')) {
+    unsavedNotes.delete(play.id);
+    showPlayNote();
+    return $('#play-note-edit').focus();
+  }
+  const by = await sign(peopleHere(play.players));
+  if (!stillOpen() || !isOpen(id)) return; // They left while it was asking.
+  try {
+    const { changes, ...saved } = await request(`/api/groups/${encodeURIComponent(groupId)}/plays/${play.id}`, 'PATCH', { note, by });
+    if (!isOpen(id) || !group) return;
+    setPlays(group.plays.map(entry => (entry.id === play.id ? saved : entry)), changes);
+  } catch (error) {
+    // The reply may be all that got lost, or a friend removed the game, so look before saying anything.
+    const current = await catchUp();
+    if (!isOpen(id) || !group) return;
+    const entry = group.plays.find(({ id: playId }) => playId === play.id);
+    if (current && !entry) {
+      if (stillOpen()) $('#play').close();
+      return toast(`${play.game} was removed by a friend, so it can’t be changed.`);
+    }
+    if (!current || entry.note !== note) throw error;
+  }
+  done();
 }
 
 async function editPlay() {
@@ -1247,9 +1414,6 @@ function renderGames() {
 const ownedBy = owners => `Owned by ${list(owners)}`;
 
 function showGames() {
-  $('#add-game-name').value = '';
-  $('#games-error').textContent = '';
-  release($('#add-game'));
   renderGames();
   showPart('#games-all', '#games-title');
 }
@@ -1258,11 +1422,9 @@ function showGame(name) {
   const game = gamesOf(group).find(entry => same(entry.name) === same(name));
   if (!game) return showGames(); // A friend removed it, or the last time it was played.
   openGame = game.name;
-  const tags = tagsOf(group, openGame);
   $('#game-title').textContent = openGame;
   renderGamePlays(game);
-  $('#game-tags').replaceChildren(...tags.map(tag => element('span', '', tag)));
-  $('#game-retag').textContent = tags.length ? 'Change its types' : 'Say what type of game it is';
+  $('#game-tags').replaceChildren(...tagsOf(group, openGame).map(tag => element('span', '', tag)));
   $('#game-error').textContent = '';
   release($('#game-remove'));
   renderOwners();
@@ -1273,6 +1435,7 @@ function showGame(name) {
 
 function renderGamePlays({ plays, last }) {
   $('#game-plays').textContent = plays ? `${count(plays, 'play')}. Last played: ${dayName(last)}.` : 'Not played yet.';
+  if (lowestWins(group, openGame)) $('#game-plays').textContent += ' The fewest points win.';
   $('#game-stars').hidden = !plays; // You can't like it before you've tried it.
   $('#game-remove').hidden = plays > 0;
 }
@@ -1280,31 +1443,6 @@ function renderGamePlays({ plays, last }) {
 function renderOwners() {
   const owners = ownersOf(group, openGame);
   $('#game-owners').textContent = owners.length ? `${ownedBy(owners)}.` : '';
-  $('#game-reown').textContent = owners.length ? 'Change who owns it' : 'Say who owns it';
-}
-
-async function addGame() {
-  const id = groupId;
-  const typed = $('#add-game-name').value.trim();
-  if (!typed) return $('#add-game-name').focus();
-  $('#games-error').textContent = '';
-  const known = gameCalled(typed);
-  if (known) {
-    showGame(known);
-    return toast(`You already have ${known}.`);
-  }
-  // Ready for the next one straight away, because a whole shelf may follow. iPhones only keep the keyboard open during the tap.
-  const box = $('#add-game-name');
-  box.value = '';
-  box.focus();
-  try {
-    await saveToGroup('add-game', 'POST', { game: typed });
-  } catch (error) {
-    if (!box.value) box.value = typed;
-    throw error;
-  }
-  if (!isOpen(id) || !group) return;
-  toast(`${typed} is on the list.`);
 }
 
 // Only for a game nobody has played: the others are on the list because of their plays.
@@ -1410,93 +1548,129 @@ function refreshGames() {
   renderStars();
 }
 
-function editGameName() {
-  release($('#rename-save'));
-  $('#rename-title').textContent = `Change the name of ${openGame}`;
-  $('#rename-name').value = openGame;
-  $('#rename-error').textContent = '';
-  showPart('#rename-form', '#rename-title');
+// Fills in the form for a game in the group, or an empty one to add a game. `owners` are picked already.
+function fillGameForm(game = '', owners = ownersOf(group, game)) {
+  const before = { tags: tagsOf(group, game), owners: ownersOf(group, game), lowest: lowestWins(group, game) };
+  const form = { game, before, tags: [...before.tags], owners: [...owners], lowest: before.lowest, sent: { tags: false, lowest: false, owners: [] } };
+  // Anyone in the group can own a game, and so can someone who hasn't played yet.
+  const names = new Map();
+  for (const name of [...owners, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
+  form.addTag = fillTagPicker($('#game-tag-picker'), form.tags);
+  fillScoring($('#game-scoring'), form.lowest, lowest => { form.lowest = lowest; });
+  form.addOwner = fillPicker($('#owner-picker'), form.owners, [...names.values()], 40);
+  gameForm = form;
+  $('#game-name').value = game;
+  $('#game-form-error').textContent = '';
 }
 
-async function saveGameName() {
+function editGame() {
+  release($('#game-save'));
+  fillGameForm(openGame);
+  $('#game-form-title').textContent = `Edit ${openGame}`;
+  $('#game-name-hint').hidden = false;
+  $('#game-save').textContent = 'Save';
+  $('#game-another').hidden = true;
+  showPart('#game-form', '#game-form-title');
+}
+
+function newGame() {
+  release($('#game-save'));
+  fillGameForm();
+  $('#game-form-title').textContent = 'Add a game';
+  $('#game-name-hint').hidden = true;
+  $('#game-save').textContent = 'Add game';
+  $('#game-another').hidden = false;
+  showPart('#game-form', '#game-form-title');
+  $('#game-name').focus();
+}
+
+const isFilling = form => gameForm === form && $('#games').open && !$('#game-form').hidden;
+
+// What they filled in, with a type or owner that's still in its box. Throws if something is off.
+function readGameForm() {
+  const form = gameForm;
+  form.addTag();
+  form.addOwner();
+  $('#game-form-error').textContent = '';
+  const name = $('#game-name').value.trim();
+  if (!name) {
+    $('#game-name').focus();
+    throw new Error('Enter the name of a game.');
+  }
+  if (form.tags.length > 8) throw new Error('A game can have up to 8 types.');
+  return { form, name };
+}
+
+// `another` empties the form for the next one, because a whole shelf may follow.
+async function addGame(another) {
   const id = groupId;
-  const from = openGame;
-  const to = $('#rename-name').value.trim();
-  $('#rename-error').textContent = '';
-  if (!to) throw new Error('Enter the name of a game.');
-  if (to === from) return showGame(from);
-  const known = name => gamesOf(group).some(game => game.name === name);
+  const { form, name } = readGameForm();
+  const known = gameCalled(name);
+  if (known) throw new Error(`You already have ${known}.`);
+  const box = $('#game-name');
+  if (another) box.focus(); // iPhones only keep the keyboard open during the tap.
+  try {
+    await saveToGroup('add-game', 'POST', { game: name, tags: form.tags, owners: form.owners, lowestWins: form.lowest });
+  } catch (error) {
+    await catchUp(); // The reply may be all that got lost.
+    if (!isOpen(id) || !group) return;
+    if (!gamesOf(group).some(game => same(game.name) === same(name))) throw error;
+  }
+  if (!isOpen(id) || !group) return;
+  if (isFilling(form)) {
+    if (another) {
+      const next = box.value.trim() === name ? '' : box.value; // They may be typing it already.
+      fillGameForm('', form.owners); // One shelf often has one owner.
+      asSaved.set($('#games'), filledIn($('#games')));
+      box.value = next;
+    } else showGames();
+  }
+  toast(`${name} is on the list.`);
+}
+
+async function saveGame() {
+  const id = groupId;
+  const { form, name: to } = readGameForm();
+  const { game: from, before, sent } = form;
   const taken = same(to) !== same(from) && gamesOf(group).find(({ name }) => same(name) === same(to));
   if (taken) throw new Error(`You already have ${taken.name}. Pick another name.`);
+  // Only what they changed, so what a friend changed meanwhile stays. If a reply gets lost, the next try has to say it all again, or take it back.
+  sent.tags ||= JSON.stringify(form.tags) !== JSON.stringify(before.tags);
+  sent.lowest ||= form.lowest !== before.lowest;
+  const add = form.owners.filter(name => !before.owners.includes(name) || sent.owners.includes(name));
+  const remove = [...new Set([...before.owners, ...sent.owners])].filter(name => !form.owners.includes(name));
+  sent.owners = [...add, ...remove];
+  if (to === from && !sent.tags && !sent.lowest && !sent.owners.length) return showGame(from);
+  const known = name => gamesOf(group).some(game => game.name === name);
   const filtered = same($('#game-filter').value) === same(from);
-  const stillOpen = () => openGame === from && $('#games').open && !$('#rename-form').hidden;
   try {
-    await saveToGroup('rename-game', 'POST', { from, to });
+    await saveToGroup('edit-game', 'POST', { from, to, add, remove, ...(sent.tags ? { tags: form.tags } : {}), ...(sent.lowest ? { lowestWins: form.lowest } : {}) });
   } catch (error) {
     // The reply may be all that got lost, or a friend was quicker, so look before saying anything.
     const current = await catchUp();
     if (!isOpen(id) || !group) return;
     if (!current || known(from) || !known(to)) {
-      if (stillOpen()) throw error;
-      toast(`${from} may not have been changed to ${to}.`);
+      if (isFilling(form)) throw error;
+      toast(`Your changes to ${from} may not have been saved.`);
       return;
     }
   }
   if (!isOpen(id) || !group) return;
-  // What they had picked by its old name is still picked.
-  if (filtered && !$('#game-filter').value) {
-    $('#game-filter').value = to;
-    renderRace();
-    renderNights();
+  if (to !== from) {
+    // What they had picked by its old name is still picked.
+    if (filtered && !$('#game-filter').value) {
+      $('#game-filter').value = to;
+      renderRace();
+      renderNights();
+    }
+    onTable = gamesOnTheTable();
+    if (onTable.some(game => same(game) === same(from))) {
+      onTable = onTable.map(game => (same(game) === same(from) ? to : game));
+      rememberTable();
+    }
   }
-  onTable = gamesOnTheTable();
-  if (onTable.some(game => same(game) === same(from))) {
-    onTable = onTable.map(game => (same(game) === same(from) ? to : game));
-    rememberTable();
-  }
-  if (stillOpen()) showGame(to);
-  toast(`${from} is now ${to}.`);
-}
-
-function editTags() {
-  openTags = [...tagsOf(group, openGame)];
-  addOpenTag = fillTagPicker($('#game-tag-picker'), openTags);
-  release($('#tag-save'));
-  $('#tag-title').textContent = `What type of game is ${openGame}?`;
-  $('#tag-error').textContent = '';
-  showPart('#tag-form', '#tag-title');
-}
-
-async function saveTags() {
-  addOpenTag();
-  const game = openGame;
-  const tags = openTags;
-  await saveToGroup('tags', 'PUT', { game, tags });
-  if (openTags === tags && $('#games').open && !$('#tag-form').hidden) showGame(game);
-}
-
-// Anyone in the group can own a game, and so can someone who hasn't played yet.
-function editOwners() {
-  const before = ownersOf(group, openGame);
-  const names = new Map();
-  for (const name of [...before, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
-  openOwners = { before, chosen: [...before], sent: [] };
-  addOpenOwner = fillPicker($('#owner-picker'), openOwners.chosen, [...names.values()], 40);
-  release($('#owner-save'));
-  $('#owner-title').textContent = `Who owns ${openGame}?`;
-  $('#owner-error').textContent = '';
-  showPart('#owner-form', '#owner-title');
-}
-
-async function saveOwners() {
-  addOpenOwner();
-  const game = openGame;
-  const owners = openOwners;
-  const add = owners.chosen.filter(name => !owners.before.includes(name) || owners.sent.includes(name));
-  const remove = [...new Set([...owners.before, ...owners.sent])].filter(name => !owners.chosen.includes(name));
-  owners.sent = [...add, ...remove]; // If the reply gets lost, the next try has to say these again, or take them back.
-  if (add.length || remove.length) await saveToGroup('owners', 'PUT', { game, add, remove });
-  if (openOwners === owners && $('#games').open && !$('#owner-form').hidden) showGame(game);
+  if (isFilling(form)) showGame(to);
+  toast(to === from ? `${to} is up to date.` : `${from} is now ${to}.`);
 }
 
 // ---------- Players ----------
@@ -1712,7 +1886,7 @@ function tagLines(tag) {
 
 const PROGRESS_PLAYS = 12;
 
-// A line through their latest results in one game. Up is always better on the place graph.
+// A line through their latest results in one game. Up is always better.
 function renderProgress() {
   const { name } = openPlayer;
   const game = $('#progress-game').value;
@@ -1735,15 +1909,16 @@ function renderProgress() {
     const parts = [result.place && `${ordinal(result.place)} of ${result.players}`, result.score !== null && count(result.score, 'point')];
     $('#progress-note').textContent = `${dayName(result.date)}: ${parts.filter(Boolean).join(', ')}.${shown.length === 1 ? ' Play it again to start a line.' : ''}`;
   };
-  $('#progress-chart').replaceChildren(progressChart(shown, kind, `c${lookOf(name).color}`, tell));
+  $('#progress-chart').replaceChildren(progressChart(shown, kind, kind === 'place' || lowestWins(group, game), `c${lookOf(name).color}`, tell));
 }
 
-function progressChart(results, kind, colour, tell) {
+function progressChart(results, kind, lowest, colour, tell) {
   const [right, top, bottom] = [326, 16, 134];
   const words = value => (kind === 'place' ? ordinal(value) : value.toLocaleString('en'));
   const values = results.map(result => result[kind]);
   let [best, worst] = kind === 'place' ? [1, Math.max(...results.map(({ players }) => players))] : [Math.max(...values), Math.min(...values)];
-  if (best === worst) [best, worst] = [best + 1, worst - 1];
+  if (kind === 'score' && lowest) [best, worst] = [worst, best];
+  if (best === worst) [best, worst] = lowest ? [best - 1, worst + 1] : [best + 1, worst - 1];
   const lines = kind === 'place' && worst <= 6 ? Array.from({ length: worst }, (_, index) => index + 1) : [...new Set([best, Math.round((best + worst) / 2), worst])].filter(value => value >= Math.min(best, worst) && value <= Math.max(best, worst));
   const left = Math.max(48, ...lines.map(value => Math.ceil(widthOf(words(value))) + 12)); // Room for the longest label.
   const x = index => (results.length === 1 ? (left + right) / 2 : left + 12 + (index / (results.length - 1)) * (right - left - 24));
@@ -2367,6 +2542,19 @@ $('#play-remove').addEventListener('click', () => { askToRemove(true); $('#play-
 $('#play-remove-no').addEventListener('click', () => { askToRemove(false); $('#play-remove').focus(); });
 $('#play-remove-yes').addEventListener('click', event => busy(event.currentTarget, removePlay, error => { $('#play-error').textContent = error.message; }));
 
+$('#play-note-edit').addEventListener('click', editPlayNote);
+$('#play-note-text').addEventListener('input', keepUnsavedNote);
+$('#play-note-cancel').addEventListener('click', () => {
+  unsavedNotes.delete(openPlay.id);
+  release($('#play-note-save'));
+  showPlayNote();
+  $('#play-note-edit').focus();
+});
+$('#play-note-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#play-note-save'), savePlayNote, problemIn('#play-note-error'));
+});
+
 $('#play-title').addEventListener('click', () => { $('#play').close(); showGame(openPlay.game); });
 
 $('#open-rename').addEventListener('click', editGroupName);
@@ -2379,30 +2567,22 @@ $('#rename-group-form').addEventListener('submit', event => {
 $('#open-games').addEventListener('click', showGames);
 $('#games-close').addEventListener('click', () => $('#games').close());
 $('#game-back').addEventListener('click', showGames);
-$('#game-retag').addEventListener('click', editTags);
-$('#game-reown').addEventListener('click', editOwners);
-$('#game-rename').addEventListener('click', editGameName);
-$('#rename-back').addEventListener('click', () => showGame(openGame));
-$('#rename-form').addEventListener('submit', event => {
+$('#game-edit').addEventListener('click', editGame);
+$('#add-game').addEventListener('click', newGame);
+$('#game-form-back').addEventListener('click', () => (gameForm.game ? showGame(gameForm.game) : showGames()));
+$('#game-form').addEventListener('submit', event => {
   event.preventDefault();
-  busy($('#rename-save'), saveGameName, problemIn('#rename-error'));
+  busy($('#game-save'), () => (gameForm.game ? saveGame() : addGame(false)), problemIn('#game-form-error'));
 });
-$('#owner-back').addEventListener('click', () => showGame(openGame));
-$('#owner-form').addEventListener('submit', event => {
+$('#game-another').addEventListener('click', () => busy($('#game-save'), () => addGame(true), problemIn('#game-form-error')));
+$('#game-name').addEventListener('keydown', event => {
+  // On a phone, Done only puts the keyboard away, because there's more to fill in under it.
+  if (event.key !== 'Enter' || !matchMedia('(hover: none)').matches) return;
   event.preventDefault();
-  busy($('#owner-save'), saveOwners, problemIn('#owner-error'));
+  event.target.blur();
 });
 $('#game-remove').addEventListener('click', event => busy(event.currentTarget, removeGame, problemIn('#game-error')));
-$('#add-game-form').addEventListener('submit', event => {
-  event.preventDefault();
-  busy($('#add-game'), addGame, problemIn('#games-error'));
-});
 $('#stars-other').addEventListener('click', () => askWhoIAm(renderStars));
-$('#tag-back').addEventListener('click', () => showGame(openGame));
-$('#tag-form').addEventListener('submit', event => {
-  event.preventDefault();
-  busy($('#tag-save'), saveTags, problemIn('#tag-error'));
-});
 
 $('#open-players').addEventListener('click', showPlayers);
 $('#players-close').addEventListener('click', () => $('#players').close());

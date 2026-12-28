@@ -153,10 +153,11 @@
       </div>
       <div class="step" data-step="3">
         <div id="winner-tiles" class="tiles" role="group" aria-labelledby="log-title" aria-describedby="tie-hint"></div>
-        <p id="tie-hint" class="tie-hint">A tie? Tap everyone who won.</p>
+        <p id="tie-hint" class="tie-hint"></p>
+        <div id="joint-tiles" class="endings" role="radiogroup" aria-labelledby="tie-hint" hidden></div>
         <div id="ending-tiles" class="endings" role="group" aria-label="Or it ended another way"></div>
         <div class="extras"><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button></div>
-        <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div></fieldset>
+        <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div><p id="log-scoring-title" class="scoring-title">Who wins?</p><div id="log-scoring" class="chips" role="group" aria-labelledby="log-scoring-title"></div></fieldset>
         <div id="note-box" class="note-box" hidden><label for="note">What happened?</label><textarea id="note" maxlength="500" rows="3" placeholder="Everyone ganged up on Sam"></textarea></div>
         <label for="date">Played on</label>
         <input id="date" type="date" aria-describedby="log-error">
@@ -176,6 +177,13 @@
     <p id="play-date"></p>
     <ul id="play-players" class="play-players"></ul>
     <p id="play-note" class="play-note"></p>
+    <button id="play-note-edit" class="link edits" type="button"></button>
+    <form id="play-note-form" class="play-note-form" data-kept novalidate hidden>
+      <label for="play-note-text">What happened?</label>
+      <textarea id="play-note-text" maxlength="500" rows="5" aria-describedby="play-note-error"></textarea>
+      <p id="play-note-error" class="error" role="alert"></p>
+      <div class="actions"><button id="play-note-save" class="button" type="submit">Save</button><button id="play-note-cancel" class="link" type="button">Cancel</button></div>
+    </form>
     <ul id="play-history" class="play-history"></ul>
     <p id="play-error" class="error" role="alert"></p>
     <div id="play-actions" class="actions edits"><button id="play-edit" class="link edits" type="button">Change this game</button><button id="play-remove" class="link edits" type="button">Remove this game</button></div>
@@ -241,11 +249,7 @@
     <div class="corner"><button id="games-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
     <div id="games-all">
       <h2 id="games-title" tabindex="-1">Games</h2>
-      <form id="add-game-form" class="edits" novalidate>
-        <label for="add-game-name">Got a new one?</label>
-        <div class="add-row"><input id="add-game-name" maxlength="80" autocomplete="off" enterkeyhint="done" placeholder="Name of the game" aria-describedby="games-error"><button id="add-game" class="button quiet" type="submit">Add</button></div>
-        <p id="games-error" class="error" role="alert"></p>
-      </form>
+      <button id="add-game" class="button edits" type="button">Add a game</button>
       <p id="no-games">No games here yet.</p>
       <ul id="game-list" class="player-list game-list"></ul>
     </div>
@@ -266,37 +270,34 @@
         <ul id="all-stars" class="all-stars"></ul>
       </div>
       <p id="game-error" class="error" role="alert"></p>
-      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-retag" class="link edits" type="button"></button><button id="game-reown" class="link edits" type="button"></button><button id="game-rename" class="link edits" type="button">Change its name</button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
+      <div class="actions"><button id="game-back" class="button" type="button">All games</button><button id="game-edit" class="link edits" type="button">Edit</button><button id="game-remove" class="link edits" type="button">Take it off the list</button></div>
     </div>
-    <form id="rename-form" novalidate hidden>
-      <h2 id="rename-title" tabindex="-1"></h2>
-      <p>This changes it everywhere, past games too.</p>
-      <label for="rename-name">Name</label>
-      <input id="rename-name" maxlength="80" autocomplete="off" enterkeyhint="done" aria-describedby="rename-error">
-      <p id="rename-error" class="error" role="alert"></p>
-      <div class="actions"><button id="rename-save" class="button" type="submit">Save name</button><button id="rename-back" class="link" type="button">Back</button></div>
-    </form>
-    <form id="tag-form" novalidate hidden>
-      <h2 id="tag-title" tabindex="-1"></h2>
-      <p>This counts for every time you’ve played it.</p>
-      <div id="game-tag-picker" class="tag-picker">
-        <div class="chips" role="group" aria-labelledby="tag-title"></div>
+    <form id="game-form" novalidate hidden>
+      <h2 id="game-form-title" tabindex="-1"></h2>
+      <label for="game-name">Name</label>
+      <input id="game-name" maxlength="80" autocomplete="off" enterkeyhint="done" aria-describedby="game-form-error">
+      <p id="game-name-hint" class="field-hint">A new name changes it everywhere, past games too.</p>
+      <fieldset id="game-tag-picker" class="tag-picker">
+        <legend>What type of game is it?</legend>
+        <div class="chips"></div>
         <label for="game-tag">Another type</label>
-        <div class="add-row"><input id="game-tag" maxlength="24" autocomplete="off" enterkeyhint="done" aria-describedby="tag-error"><button class="button quiet" type="button">Add</button></div>
-      </div>
-      <p id="tag-error" class="error" role="alert"></p>
-      <div class="actions"><button id="tag-save" class="button" type="submit">Save types</button><button id="tag-back" class="link" type="button">Back</button></div>
-    </form>
-    <form id="owner-form" novalidate hidden>
-      <h2 id="owner-title" tabindex="-1"></h2>
-      <p>Tap everyone who has a copy.</p>
-      <div id="owner-picker">
-        <div class="chips" role="group" aria-labelledby="owner-title"></div>
+        <div class="add-row"><input id="game-tag" maxlength="24" autocomplete="off" enterkeyhint="done"><button class="button quiet" type="button">Add</button></div>
+      </fieldset>
+      <fieldset class="tag-picker">
+        <legend>Who wins?</legend>
+        <div id="game-scoring" class="chips"></div>
+      </fieldset>
+      <fieldset id="owner-picker" class="tag-picker">
+        <legend>Who has a copy?</legend>
+        <div class="chips"></div>
         <label for="owner-name">Someone else</label>
-        <div class="add-row"><input id="owner-name" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Their name" aria-describedby="owner-error"><button class="button quiet" type="button">Add</button></div>
+        <div class="add-row"><input id="owner-name" maxlength="40" autocomplete="off" enterkeyhint="done" placeholder="Their name"><button class="button quiet" type="button">Add</button></div>
+      </fieldset>
+      <div class="save-bar">
+        <p id="game-form-error" class="error" role="alert"></p>
+        <div><button id="game-save" class="button" type="submit"></button><button id="game-another" class="button quiet" type="button">Add another</button></div>
       </div>
-      <p id="owner-error" class="error" role="alert"></p>
-      <div class="actions"><button id="owner-save" class="button" type="submit">Save owners</button><button id="owner-back" class="link" type="button">Back</button></div>
+      <button id="game-form-back" class="link" type="button">Back</button>
     </form>
   </dialog>
 

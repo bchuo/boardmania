@@ -1053,7 +1053,11 @@ async function nextStep() {
     goToStep(3);
   } else {
     if (!draft.winners.size && !draft.ending) return logError('Tap who won, or how it ended.');
-    if (draft.winners.size > 1 && !jointWin()) return logError('Did they tie, or win as a team? Tap one.');
+    if (draft.winners.size > 1 && !jointWin()) {
+      logError('Did they tie, or win as a team? Tap one.');
+      $('#joint-tiles').scrollIntoView({ block: 'center' }); // With many players it's further down.
+      return;
+    }
     const badScore = [...$('#score-rows').querySelectorAll('input')].find(input => !input.validity.valid);
     if (badScore) { logError('Scores need to be numbers.'); badScore.focus(); return; }
     const problem = scoreProblem(chosenPlayers());

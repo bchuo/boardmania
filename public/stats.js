@@ -79,6 +79,23 @@ function gamesOf(group) {
   return [...played, ...unplayed.sort((a, b) => a.name.localeCompare(b.name))];
 }
 
+// Each game on the list, with one time it was played, so it can be found again after someone renames it.
+function gamesOnList(group) {
+  return gamesOf(group).map(({ name }) => [name, group.plays.find(({ game }) => same(game) === same(name))?.id ?? '']);
+}
+
+// What these games are called now. `known` is the list as it was when they were picked.
+// One that was on it and can't be found is left out. One they typed themselves stays.
+function currentNames(group, games, known) {
+  const listed = new Map(gamesOf(group).map(({ name }) => [same(name), name]));
+  const names = games.map(game => {
+    if (listed.has(same(game))) return listed.get(same(game));
+    const entry = known?.find(([name]) => same(name) === same(game));
+    return entry ? group.plays.find(({ id }) => id === entry[1])?.game : game;
+  }).filter(Boolean);
+  return [...new Map(names.map(name => [same(name), name])).values()];
+}
+
 // A game's tags belong to the game, not to one time it was played.
 function tagsOf(group, game) {
   return group.games.find(entry => entry.name === same(game))?.tags || [];

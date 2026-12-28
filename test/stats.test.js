@@ -25,6 +25,17 @@ test('games are counted once whatever their capitals, and tags belong to the gam
   assert.ok(stats.isTagged(group, 'Wingspan', 'Strategy'));
 });
 
+test('a picked game keeps its place when a friend renames it', () => {
+  const before = { plays: [play('Azul', ['Sam', 'Kim'], 1, { id: 'one' })], games: [{ name: 'root', tags: [], listed: 'Root' }] };
+  const known = stats.gamesOnList(before);
+  assert.deepEqual(known, [['Azul', 'one'], ['Root', '']]);
+  const after = { plays: [play('Azul Duel', ['Sam', 'Kim'], 1, { id: 'one' })], games: [{ name: 'root', tags: [], listed: 'Root' }] };
+  assert.deepEqual(stats.currentNames(after, ['azul', 'Root', 'Chess'], known), ['Azul Duel', 'Root', 'Chess']); // Chess was typed.
+  assert.deepEqual(stats.currentNames(after, ['Azul', 'Azul Duel'], known), ['Azul Duel']);
+  assert.deepEqual(stats.currentNames({ plays: [], games: [] }, ['Azul', 'Root', 'Chess'], known), ['Chess']); // Taken off the list.
+  assert.deepEqual(stats.currentNames(after, ['Azul'], null), ['Azul']); // Saved before this was kept.
+});
+
 test('games nobody has played yet come last, and count once they are', () => {
   const group = {
     plays: [play('Azul', ['Sam', 'Kim'])],

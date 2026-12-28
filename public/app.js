@@ -21,6 +21,7 @@ let wontSay = false; // they closed the question about who they are
 let iAm = { me: '', guest: '' }; // who this phone belongs to, if the browser won't keep it
 let duel = []; // the two players being compared
 let onTable = []; // the games to choose from
+let knownGames = null; // the games on the list when that was saved, each with one time it was played
 let here = []; // who's at the table tonight, in lower case
 let broughtBy = []; // whose games were ticked for them so far
 let picked = ''; // the one the die chose
@@ -628,6 +629,7 @@ function render() {
   refreshGames();
   refreshPlayers();
   refreshVote();
+  refreshTable();
   if ($('#recap').open) renderRecap();
   if ($('#rivals').open) { // Someone may have a new name, or be gone.
     const inGrid = $('#rival-grid').contains(document.activeElement);
@@ -2406,6 +2408,8 @@ function renderRivals() {
   const longest = Math.max(3, ...[...met.values()].flatMap(results => [...results.values()].map(result => result.join('–').length)));
   $('#rival-grid').style.setProperty('--people', names.length);
   $('#rival-grid').style.setProperty('--longest', longest);
+  // Room for the longest word, so a name only breaks at a space or a hyphen.
+  $('#rival-grid').style.setProperty('--word', Math.max(0, ...names.flatMap(name => (name.match(/[^\s-]+-?/g) ?? []).map(word => word.length))));
   $('#rival-grid').replaceChildren(head, ...names.map(row => {
     const line = gridPart('tr', 'row');
     const label = gridPart('th', 'rowheader', row);
@@ -2527,11 +2531,12 @@ function savedTable() {
   let saved = null;
   try { saved = JSON.parse(localStorage.getItem(tableKey())); } catch { /* Then it starts empty. */ }
   if (saved?.day !== eveningAt()) saved = null;
-  return { games: names(saved?.games), here: names(saved?.here), last: saved?.last };
+  return { games: names(saved?.games), here: names(saved?.here), last: saved?.last, known: Array.isArray(saved?.known) ? saved.known : null };
 }
 
 function rememberTable() {
-  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), games: onTable, here: broughtBy, last: lastPlay() })); } catch { /* Private browsing: they'll tap them again next time. */ }
+  knownGames = gamesOnList(group);
+  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), games: onTable, here: broughtBy, last: lastPlay(), known: knownGames })); } catch { /* Private browsing: they'll tap them again next time. */ }
 }
 
 // The rest stays as it was saved, so who was here isn't mistaken for who's here now.
@@ -2540,14 +2545,24 @@ function renameOnTable(from, to) {
   onTable = swap(onTable);
   const saved = savedTable();
   if (!saved.games.length) return;
-  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), ...saved, games: swap(saved.games) })); } catch { /* The same as in rememberTable. */ }
+  const known = saved.known?.map(([name, play]) => [...swap([name]), play]);
+  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), ...saved, games: swap(saved.games), known })); } catch { /* The same as in rememberTable. */ }
+}
+
+// A friend may have renamed a game or taken it off the list while they were choosing.
+function refreshTable() {
+  if (!$('#picker').open) return;
+  onTable = currentNames(group, onTable, knownGames);
+  const shown = [...$('#picker-chips').children].map(chip => chip.textContent);
+  if (!$('#picker-form').hidden && String(shown) !== String(gamesToPick())) renderPicker();
 }
 
 const lastPlay = () => group.plays.at(-1)?.id ?? '';
 
 function openPicker() {
   const saved = savedTable();
-  onTable = saved.games;
+  knownGames = saved.known;
+  onTable = currentNames(group, saved.games, knownGames);
   broughtBy = saved.here;
   // What they said last counts until another game is logged. Then its players are the ones who are here.
   here = (saved.here.length && saved.last === lastPlay() ? saved.here : [...tonight()]).filter(playerCalled);
@@ -2576,7 +2591,9 @@ function askWhosHere() {
 function bringGames() {
   const gamesFrom = people => people.flatMap(name => ownedGames(group, name)).filter((game, index, all) => all.indexOf(game) === index);
   const has = (games, game) => games.some(other => same(other) === same(game));
-  const before = gamesFrom(broughtBy);
+  // Under the names they have now, so a renamed game doesn't look new. One that was added since does.
+  const known = knownGames && currentNames(group, knownGames.map(([name]) => name), knownGames);
+  const before = gamesFrom(broughtBy).filter(game => !known || has(known, game));
   const now = gamesFrom(here);
   onTable = onTable.filter(game => !has(before, game) || has(now, game));
   onTable.push(...now.filter(game => !has(before, game) && !has(onTable, game)));
@@ -2600,10 +2617,15 @@ function showGamesToPick() {
   showPart('#picker-form', '#picker-title');
 }
 
-function renderPicker() {
+// Every game on the list, and then the ones they typed.
+function gamesToPick() {
   const games = new Map();
   for (const game of [...gamesOf(group).map(({ name }) => name), ...onTable]) if (!games.has(same(game))) games.set(same(game), game);
-  $('#picker-chips').replaceChildren(...[...games.values()].map(game => {
+  return [...games.values()];
+}
+
+function renderPicker() {
+  $('#picker-chips').replaceChildren(...gamesToPick().map(game => {
     const chip = element('button', '', game);
     const ticked = () => onTable.some(other => same(other) === same(game));
     chip.type = 'button';

@@ -1553,6 +1553,7 @@ function renderPlayerWords(player) {
 function refreshPlayers() {
   if (!$('#players').open) return;
   if (!$('#players-all').hidden) renderPlayers();
+  if (!$('#player-form').hidden) renderEditPiece();
   if ($('#player-page').hidden) return;
   const player = playersOf(group).find(({ name }) => same(name) === same(openPlayer.name));
   if (!player) return;
@@ -1735,6 +1736,8 @@ function progressChart(results, kind, colour, tell) {
 
 // ---------- Choosing a piece ----------
 
+// A step inside Edit.
+
 function choosePiece() {
   newLook = { ...lookOf(openPlayer.name) };
   release($('#piece-save'));
@@ -1774,7 +1777,7 @@ async function savePiece() {
     if ($('#players').open && !$('#piece-form').hidden) $('#piece-title').focus();
     throw error;
   }
-  if (openPlayer.name === name && $('#players').open && !$('#piece-form').hidden) showPlayer(name);
+  if (openPlayer.name === name && $('#players').open && !$('#piece-form').hidden) backToEdit();
 }
 
 // ---------- Changing a name ----------
@@ -1782,7 +1785,8 @@ async function savePiece() {
 function editPlayer() {
   const player = openPlayer;
   release($('#player-save'));
-  $('#player-title').textContent = player.name;
+  $('#player-title').textContent = `Edit ${player.name}`;
+  renderEditPiece();
   $('#player-name').value = player.name;
   $('#player-error').textContent = '';
   // Two people in the same game can't be one person, so only offer the others.
@@ -1797,6 +1801,18 @@ function editPlayer() {
     return chip;
   }));
   showPart('#player-form', '#player-title');
+}
+
+const renderEditPiece = () => $('#player-repiece-now').replaceChildren(piece(openPlayer.name));
+
+// From the piece, keeping a name they typed but haven't saved.
+function backToEdit() {
+  const player = playersOf(group).find(({ name }) => same(name) === same(openPlayer.name));
+  if (!player) return showPlayers(); // A friend gave them another name, or took them off.
+  const typed = $('#player-name').value;
+  openPlayer = player;
+  editPlayer();
+  $('#player-name').value = typed;
 }
 
 function askToMerge(name) {
@@ -2338,14 +2354,14 @@ $('#players').addEventListener('close', () => {
 });
 $('#progress-game').addEventListener('change', renderProgress);
 $('#progress-by').addEventListener('change', renderProgress);
-for (const button of ['#player-piece', '#player-repiece']) $(button).addEventListener('click', choosePiece);
-$('#piece-back').addEventListener('click', () => showPlayer(openPlayer.name));
+$('#player-repiece').addEventListener('click', choosePiece);
+$('#piece-back').addEventListener('click', backToEdit);
 $('#piece-form').addEventListener('submit', event => {
   event.preventDefault();
   if ($('#piece-save').hidden) return; // Enter still submits when the button is gone.
   busy($('#piece-save'), savePiece, problemIn('#piece-error'));
 });
-$('#player-edit').addEventListener('click', editPlayer);
+for (const button of ['#player-piece', '#player-edit']) $(button).addEventListener('click', editPlayer);
 $('#player-remove').addEventListener('click', event => busy(event.currentTarget, removePerson, problemIn('#player-page-error')));
 $('#add-person-form').addEventListener('submit', event => {
   event.preventDefault();

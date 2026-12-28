@@ -277,6 +277,10 @@ dialog::backdrop { background: #2b1740b3; }
 #player-piece { flex: none; }
 .player-head .piece { width: 52px; height: 91px; margin-top: -14px; }
 .player-head button { flex: none; padding: 0; border: 0; border-radius: 12px; background: none; }
+.repiece { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 64px; margin-top: 16px; padding: 4px 16px; border: 0; border-radius: 13px; background: var(--lilac); text-align: left; }
+.repiece .piece { display: block; width: 30px; height: 52px; }
+.repiece strong { flex: 1; font: 400 19px/1.2 var(--title); }
+.repiece::after { content: ''; width: 14px; height: 14px; background: url("chevron.svg") center / contain no-repeat; transform: rotate(-90deg); }
 .piece-preview .piece { width: 88px; height: 154px; margin: -10px auto 14px; }
 #piece-shapes { grid-template-columns: repeat(3, 1fr); }
 .piece-choices { display: grid; grid-template-columns: repeat(auto-fit, minmax(44px, 1fr)); gap: 8px; margin-top: 14px; }

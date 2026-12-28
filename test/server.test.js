@@ -95,11 +95,11 @@ test('sending the same game again updates it in place instead of adding a copy',
   const group = await newGroup();
   const chess = { id: 'a1'.repeat(12), game: 'Chess', date: '2026-02-28', players: ['Alex', 'Sam'], winner: 'Sam' };
   const { winner, ...rest } = chess;
-  const saved = { ...rest, winners: ['Sam'], team: '', scores: [], places: [], note: '' };
+  const saved = { ...rest, winners: ['Sam'], team: '', scores: [], places: [2, 1], note: '' };
   assert.deepEqual((await request(`${group}/plays`, 'POST', chess)).data, saved);
   const { data: azul } = await request(`${group}/plays`, 'POST', { ...chess, id: undefined, game: 'Azul' });
   assert.equal((await request(`${group}/plays`, 'POST', { ...chess, winner: 'Alex' })).status, 201);
-  assert.deepEqual((await request(group)).data.plays, [{ ...saved, winners: ['Alex'] }, azul]);
+  assert.deepEqual((await request(group)).data.plays, [{ ...saved, winners: ['Alex'], places: [1, 2] }, azul]);
   for (const bad of ['nope', 7, '']) assert.equal((await request(`${group}/plays`, 'POST', { ...chess, id: bad })).status, 400);
 });
 
@@ -188,7 +188,7 @@ test('a logged game can be changed, with the same checks as a new one', async ()
   const { data: first } = await request(plays, 'POST', chess);
   const { data: second } = await request(plays, 'POST', chess);
 
-  const fixed = { game: 'Azul', date: '2026-02-27', players: ['Alex', 'Kim'], winners: ['Alex', 'Kim'], team: '', scores: [30, 30], places: [], note: '' };
+  const fixed = { game: 'Azul', date: '2026-02-27', players: ['Alex', 'Kim'], winners: ['Alex', 'Kim'], team: '', scores: [30, 30], places: [1, 1], note: '' };
   const changed = await request(`${plays}/${first.id}`, 'PUT', fixed);
   assert.equal(changed.status, 200);
   assert.deepEqual(changed.data, { id: first.id, ...fixed });
@@ -212,7 +212,7 @@ test('games logged before ties and scores still show correctly', async () => {
     `INSERT INTO plays (group_id, id, details) VALUES ${row('a1'.repeat(12), 'Sam')}, ${row('b2'.repeat(12), '')}`], { ...options, stdio: 'pipe' });
   await start();
   assert.deepEqual((await request(group)).data.plays, [
-    { id: 'a1'.repeat(12), ...old, winners: ['Sam'], team: '', scores: [], places: [], note: '' },
+    { id: 'a1'.repeat(12), ...old, winners: ['Sam'], team: '', scores: [], places: [2, 1], note: '' },
     { id: 'b2'.repeat(12), ...old, winners: [], team: '', scores: [], places: [], note: '' },
   ]);
 });
@@ -395,24 +395,52 @@ test('renaming a game updates every play, and everything else about it follows',
   assert.equal((await request(`/api/groups/${viewKey}/rename-game`, 'POST', { from: 'Azul', to: 'Azul 2' })).status, 403);
 });
 
-test('a play can have a finishing order, with the winners in 1st', async () => {
-  const plays = `${await newGroup()}/plays`;
+test('places are worked out from the scores', async () => {
+  const group = await newGroup();
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'] };
-  const save = more => request(plays, 'POST', { ...azul, ...more });
-  assert.deepEqual((await save({ places: [3, 1, 2, 3] })).data.places, [3, 1, 2, 3]); // Alex and Lee tied.
-  assert.deepEqual((await save({ winners: ['Sam', 'Kim'], places: [2, 1, 1, 3] })).data.places, [3, 1, 1, 4]);
-  assert.deepEqual((await save({})).data.places, []);
-  for (const places of [[2, 1, 3], [1, 2, 3, 4], [2, 1, null, 3], [2, 1, 1, 3], [0, 1, 2, 3], 'first']) {
-    assert.equal((await save({ places })).status, 400, JSON.stringify(places));
-  }
-  assert.deepEqual((await save({ team: 'won', places: [1, 1, 1, 1] })).data.places, []);
-  assert.deepEqual((await save({ winners: [], places: [] })).data.places, []);
+  const { data: play } = await request(`${group}/plays`, 'POST', { ...azul, scores: [5, 9, 7, 5] });
+  assert.deepEqual(play.places, [3, 1, 2, 3]); // Alex and Lee tied.
+  const places = async more => {
+    const { data } = await request(`${group}/plays/${play.id}`, 'PUT', { ...azul, ...more });
+    assert.deepEqual((await request(group)).data.plays[0].places, data.places);
+    return data.places;
+  };
+  assert.deepEqual(await places({ scores: [8, 9, 7, 5] }), [2, 1, 3, 4]);
+  assert.deepEqual(await places({ scores: [9, 9, 7, 5] }), [2, 1, 3, 4]); // Sam won the tiebreaker.
+  assert.deepEqual(await places({ scores: [9, 9, 7, 5], winners: ['Alex', 'Sam'] }), [1, 1, 3, 4]);
+  assert.deepEqual(await places({ scores: [5, 1, 7, 3] }), [3, 1, 4, 2]); // Golf: the lowest wins.
+  assert.deepEqual(await places({ scores: [5, 6, 7, 3] }), []); // The scores don't explain the win.
+  assert.deepEqual(await places({ scores: [5, 9, null, 3] }), []);
+  assert.deepEqual(await places({ places: [2, 1, 3, 4] }), []); // Nobody picks them by hand any more.
+  assert.deepEqual(await places({ winners: ['Alex', 'Sam', 'Kim'] }), [1, 1, 1, 4]); // Only one place left.
+  assert.deepEqual(await places({ winners: azul.players }), [1, 1, 1, 1]);
+  assert.deepEqual(await places({ winners: [], scores: [5, 9, 7, 5] }), []);
+  assert.deepEqual(await places({ team: 'won', scores: [5, 9, 7, 5] }), []);
+  assert.deepEqual(await places({ players: ['Sam'], winners: ['Sam'], scores: [5] }), []);
+});
 
-  // A page from before this existed doesn't know about the order, so it mustn't wipe it.
-  const { data: play } = await save({ places: [3, 1, 2, 3] });
-  const edit = async more => (await request(`${plays}/${play.id}`, 'PUT', { ...azul, ...more })).data.places;
-  assert.deepEqual(await edit({ date: '2026-02-27' }), [3, 1, 2, 3]);
-  assert.deepEqual(await edit({ winners: ['Kim'] }), []); // Someone else won, so the old order is wrong.
+test('places that were picked by hand stay until the scores or the winner say otherwise', async () => {
+  const group = await newGroup();
+  const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam', 'Kim', 'Lee'], winners: ['Sam'], team: '', scores: [], note: '' };
+  const ids = ['c1', 'c2', 'c3', 'c4', 'c5', 'c6'].map(id => id.repeat(12));
+  const saved = { ...azul, places: [4, 1, 3, 2] };
+  const rows = ids.map((id, index) => `('${group.split('/').at(-1)}', '${id}', '${JSON.stringify(index < 5 ? saved : { ...saved, scores: [5, 9, 7, 6] })}')`);
+  await stop();
+  execFileSync(process.execPath, [wrangler, 'd1', 'execute', 'DB', '--local', '--persist-to', dataDir, '--command',
+    `INSERT INTO plays (group_id, id, details) VALUES ${rows.join(', ')}`], { ...options, stdio: 'pipe' });
+  await start();
+  const { data } = await request(`${group}/rename-player`, 'POST', { from: 'Lee', to: 'Leo' });
+  assert.deepEqual(data.plays.map(({ places }) => places), [...Array(5).fill([4, 1, 3, 2]), [4, 1, 2, 3]]); // The scores win.
+  const players = ['Alex', 'Sam', 'Kim', 'Leo'];
+  const edit = async (index, more) => (await request(`${group}/plays/${ids[index]}`, 'PUT', { ...azul, players, ...more })).data.places;
+  assert.deepEqual(await edit(0, { note: 'Close one' }), [4, 1, 3, 2]);
+  assert.deepEqual(await edit(0, { scores: [null, 9, null, null] }), [4, 1, 3, 2]);
+  assert.deepEqual(await edit(0, { scores: [8, 9, 7, 6] }), [2, 1, 3, 4]);
+  assert.deepEqual(await edit(1, { players: ['Alex', 'Leo', 'Sam'] }), [3, 2, 1]); // Kim wasn't there after all.
+  assert.deepEqual(await edit(2, { players: [...players, 'Robin'] }), []);
+  assert.deepEqual(await edit(3, { winners: ['Kim'] }), []);
+  assert.deepEqual(await edit(4, { team: 'lost' }), []);
+  assert.deepEqual(await edit(5, {}), []); // The scores had already replaced them.
 });
 
 test('a play can have a note, which older pages leave alone', async () => {

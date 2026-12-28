@@ -44,8 +44,6 @@ function readPlay(body) {
   let winners = names(body?.winners ?? [body?.winner]);
   // One score per player, in the same order. null means that player has none.
   let scores = body?.scores ?? [];
-  // Where each player finished, in the same order, or empty if nobody kept track.
-  let places = body?.places ?? [];
   const note = text(body?.note, 500);
 
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
@@ -55,16 +53,52 @@ function readPlay(body) {
   check(unique(winners) && winners.every(name => players.includes(name)), 'Every winner must be one of the players.');
   check(Array.isArray(scores) && (!scores.length || scores.length === players.length) && scores.every(score => score === null || (Number.isFinite(score) && Math.abs(score) <= 1e9)), 'Scores must be numbers, one for each player.');
   if (scores.every(score => score === null)) scores = [];
-  if (team || !winners.length) places = []; // Only a game that someone won has a finishing order.
-  check(Array.isArray(places) && (!places.length || places.length === players.length) && places.every((place, index) => (
-    Number.isInteger(place) && place >= 1 && place <= 20 && (place === 1) === winners.includes(players[index]))), 'Give every player a place, with the winners in 1st.');
-  places = places.map(place => 1 + places.filter(other => other < place).length); // After two in 1st comes 3rd.
-  return { game, date, players, winners, team, scores, places, note };
+  return { game, date, players, winners, team, scores, note };
 }
 
 // Fills in what older games were saved without. The first ones had one `winner`, or '' for nobody.
 function upgradePlay({ winner, ...play }) {
   return { winners: winner ? [winner] : [], team: '', scores: [], places: [], note: '', ...play };
+}
+
+// Counts places the usual way: after two people in 1st, the next one is 3rd.
+const rankPlaces = places => places.map(place => 1 + places.filter(other => other < place).length);
+
+// Works out the finishing order from the scores, if the winners have the best ones. Best can be highest or lowest.
+// Someone with the same score as the winner lost a tiebreaker, so they come right after.
+function placesFromScores({ players, winners, scores }) {
+  if (!winners.length || !scores.length || scores.includes(null)) return [];
+  for (const points of [scores.map(score => -score), scores]) {
+    const best = Math.min(...points);
+    if (players.every((name, index) => !winners.includes(name) || points[index] === best)) {
+      return rankPlaces(points.map((value, index) => (winners.includes(players[index]) ? -Infinity : value)));
+    }
+  }
+  return [];
+}
+
+// Where each player finished, in the same order, or [] if nobody can tell. Places aren't saved with a game any more.
+// Older games may have some that were picked by hand, which count if the scores don't say.
+function placesOf(play) {
+  const { players, winners, team } = play;
+  if (team || !winners.length || players.length < 2) return [];
+  const found = placesFromScores(play);
+  if (found.length) return found;
+  if (players.length - winners.length < 2) return rankPlaces(players.map(name => (winners.includes(name) ? 1 : 2)));
+  return play.places;
+}
+
+const withPlaces = play => ({ ...play, places: placesOf(play) });
+
+// The places picked by hand that still fit after a game was changed, or []. Once the scores have said who came where,
+// the ones from before are out of date.
+function keptPlaces(before, after) {
+  const at = name => before.players.findIndex(player => sameName(player, name));
+  const sameScores = after.players.every((name, index) => (before.scores[at(name)] ?? null) === (after.scores[index] ?? null));
+  if (!sameScores && placesFromScores(before).length) return [];
+  const places = after.players.map(name => before.places[at(name)] ?? null);
+  const fit = !after.team && places.every((place, index) => place !== null && (place === 1) === after.winners.includes(after.players[index]));
+  return fit ? rankPlaces(places) : [];
 }
 
 // The types a game was tagged with. Keeps the first spelling of each.
@@ -124,7 +158,7 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     name,
     canEdit,
     ...(canEdit ? { viewKey } : {}),
-    plays,
+    plays: plays.map(withPlaces),
     // `listed` is how a game that someone added to the list is written. The others are only here for their tags.
     games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags), ...(row.name ? { listed: row.name } : {}) })),
     pieces: pieces.results,
@@ -145,7 +179,6 @@ function noteChange(db, groupId, playId, kind, body) {
 
 const changesOf = (db, groupId, playId) => db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? AND play_id = ? ORDER BY position').bind(groupId, playId);
 
-const sameResult = (a, b) => ['players', 'winners', 'team'].every(key => JSON.stringify(a[key]) === JSON.stringify(b[key]));
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 const playedIn = (play, name) => play.players.some(player => sameName(player, name));
 
@@ -226,7 +259,7 @@ async function handle(request, db) {
     // The page picks the id, so a retry after a lost reply updates the game instead of adding it again.
     const saved = await db.batch([db.prepare('INSERT INTO plays (group_id, id, details) VALUES (?, ?, ?) ON CONFLICT (group_id, id) DO UPDATE SET details = excluded.details')
       .bind(id, playId, JSON.stringify(details)), noteChange(db, id, playId, 'logged', body), ...tags, changesOf(db, id, playId)]);
-    return send(201, { id: playId, ...details, changes: saved.at(-1).results });
+    return send(201, { ...withPlaces({ id: playId, places: [], ...details }), changes: saved.at(-1).results });
   }
   if (method === 'PUT' && match[2]) {
     const body = await readBody(request);
@@ -235,10 +268,9 @@ async function handle(request, db) {
     const plays = await readPlays(db, id);
     const before = plays.find(play => play.id === match[2]);
     if (!before) return send(404, { error: 'Play not found.' });
-    // A page that was opened before notes or finishing orders existed doesn't send them, so keep what's there.
-    // The order only stays if the same people still won.
+    // A page that was opened before notes existed doesn't send them, so keep what's there.
     if (body.note === undefined) details.note = before.note;
-    if (body.places === undefined && sameResult(before, details)) details.places = before.places;
+    details.places = keptPlaces(before, details);
     // A corrected name keeps its ratings, unless the old name is still in use for another play.
     const corrected = !sameName(before.game, details.game) && !plays.some(play => play !== before && sameName(play.game, before.game));
     // Where the new name has a rating too, that one stays if the game is still played, and is a leftover if not.
@@ -260,7 +292,7 @@ async function handle(request, db) {
     const saved = await db.batch([...updates, ...(same ? [] : [noteChange(db, id, match[2], 'changed', body)]), changesOf(db, id, match[2])]);
     if (!saved[0].meta.changes) return send(404, { error: 'Play not found.' });
     if (tags) await saveTags(db, id, details.game, tags, { onlyIfNone: true }).run();
-    return send(200, { id: match[2], ...details, changes: saved.at(-1).results });
+    return send(200, { ...withPlaces({ id: match[2], ...details }), changes: saved.at(-1).results });
   }
   if (method === 'PUT' && url.pathname.endsWith('/tags')) {
     const body = await readBody(request);

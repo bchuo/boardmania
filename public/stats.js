@@ -150,11 +150,6 @@ function ordinal(place) {
   return `${place}${['th', 'st', 'nd', 'rd'][place] || 'th'}`;
 }
 
-// Counts places the usual way: after two people in 1st, the next one is 3rd.
-function rankPlaces(places) {
-  return places.map(place => 1 + places.filter(other => other < place).length);
-}
-
 // Who has the most points, if that's more than one of the winners has. Winners without a score aren't checked, and
 // someone can share the top score without winning, because of tiebreakers.
 function outscored(players, winners, scores) {
@@ -164,18 +159,7 @@ function outscored(players, winners, scores) {
   return beaten ? players.filter((name, index) => scores[index] === top) : [];
 }
 
-// Works out the finishing order from the scores, if the winners have the best ones. Best can be highest or lowest.
-function placesFromScores(players, winners, scores) {
-  const won = new Set(winners.map(same));
-  if (!won.size || scores.length !== players.length || scores.includes(null)) return [];
-  for (const points of [scores.map(score => -score), scores]) {
-    const places = rankPlaces(points);
-    if (places.every((place, index) => (place === 1) === won.has(same(players[index])))) return places;
-  }
-  return [];
-}
-
-// Where someone finished, or null if nobody wrote the order down. An older server doesn't send places.
+// Where someone finished, or null if nobody can tell. The server works places out from the scores.
 function placeOf(play, name) {
   return play.places?.[play.players.findIndex(player => same(player) === same(name))] ?? null;
 }

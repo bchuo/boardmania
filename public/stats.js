@@ -5,6 +5,26 @@ function same(name) {
   return name.toLowerCase();
 }
 
+function localDate(date = new Date()) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
+}
+
+const EVENING_ENDS = 5; // Until 5 in the morning it's still the evening before.
+
+// The day an evening started on.
+function eveningAt(time = new Date()) {
+  const start = new Date(time);
+  start.setHours(start.getHours() - EVENING_ENDS);
+  return localDate(start);
+}
+
+// Which evening a game belongs to. One that was logged as today's just after midnight is still part of the evening before.
+function eveningOf(group, play) {
+  const logged = (group.changes ?? []).find(change => change.play === play.id && change.kind === 'logged');
+  const at = logged && new Date(logged.at);
+  return at && localDate(at) === play.date ? eveningAt(at) : play.date;
+}
+
 function wonBy(play, name) {
   return play.winners.some(winner => same(winner) === same(name));
 }

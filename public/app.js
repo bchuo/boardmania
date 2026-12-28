@@ -23,6 +23,8 @@ let wontSay = false; // they closed the question about who they are
 let iAm = { me: '', guest: '' }; // who this phone belongs to, if the browser won't keep it
 let duel = []; // the two players being compared
 let onTable = []; // the games to choose from
+let here = []; // who's at the table tonight, in lower case
+let broughtBy = []; // whose games were ticked for them so far
 let picked = ''; // the one the die chose
 let twin = ''; // the name they may be the same person as
 let drawnOn = ''; // the day the page was last drawn, because "Today" and "this month" move on
@@ -56,10 +58,6 @@ const count = (number, one, many = `${one}s`) => `${number} ${number === 1 ? one
 const list = names => new Intl.ListFormat('en', { type: 'conjunction' }).format(names);
 
 const randomId = bytes => Array.from(crypto.getRandomValues(new Uint8Array(bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
-
-function localDate(date = new Date()) {
-  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`;
-}
 
 function dayName(day) {
   const yesterday = new Date();
@@ -708,11 +706,12 @@ const regulars = () => playersOf(group).sort((a, b) => b.plays - a.plays).map(pl
 // Still the same evening? Then it's probably the same people.
 function tonight() {
   const last = group.plays.at(-1);
-  return new Set(last?.date === localDate() ? last.players.map(same) : []);
+  return new Set(last && eveningOf(group, last) === eveningAt() ? last.players.map(same) : []);
 }
 
-// Starts with the players if they already know the game.
-function startLog(game = '') {
+// Starts with the players if they already know the game, and with `people` ticked if they said who's here.
+function startLog(game = '', people = []) {
+  const atTable = () => (people.length ? new Set(people) : tonight());
   draft = {
     editing: false,
     // Chosen here, so trying again after a lost reply updates this game instead of adding it twice.
@@ -722,7 +721,7 @@ function startLog(game = '') {
     tags: [], // the types picked for a game that has none yet
     fresh: true, // until they choose the players
     names: regulars(),
-    playing: tonight(),
+    playing: atTable(),
     winners: new Set(),
     ending: '', // or 'won', 'lost' or 'nobody', when it didn't come down to who won
     scores: new Map(), // lower-case name -> what they typed
@@ -742,7 +741,7 @@ function startLog(game = '') {
   const known = group;
   catchUp().then(() => {
     if (draft !== mine || !mine.fresh || !group || group === known) return;
-    Object.assign(mine, { names: regulars(), playing: tonight() });
+    Object.assign(mine, { names: regulars(), playing: atTable() });
     if (mine.step === 2) renderPlayerTiles();
   });
 }
@@ -2046,27 +2045,68 @@ async function shareRecap() {
 
 // ---------- Picking a game ----------
 
-// What's on the table is remembered on this phone until tomorrow.
+// Who's here and what's on the table is remembered on this phone until tomorrow.
 const tableKey = () => `boardmania.table.${groupId}`;
 
-function gamesOnTheTable() {
-  try {
-    const saved = JSON.parse(localStorage.getItem(tableKey()));
-    return saved?.day === localDate() && Array.isArray(saved.games) ? saved.games.filter(game => typeof game === 'string') : [];
-  } catch {
-    return [];
-  }
+function savedTable() {
+  const names = value => (Array.isArray(value) ? value.filter(name => typeof name === 'string') : []);
+  let saved = null;
+  try { saved = JSON.parse(localStorage.getItem(tableKey())); } catch { /* Then it starts empty. */ }
+  if (saved?.day !== eveningAt()) saved = null;
+  return { games: names(saved?.games), here: names(saved?.here), last: saved?.last };
 }
 
 function rememberTable() {
-  try { localStorage.setItem(tableKey(), JSON.stringify({ day: localDate(), games: onTable })); } catch { /* Private browsing: they'll tap them again next time. */ }
+  try { localStorage.setItem(tableKey(), JSON.stringify({ day: eveningAt(), games: onTable, here: broughtBy, last: lastPlay() })); } catch { /* Private browsing: they'll tap them again next time. */ }
 }
 
+const lastPlay = () => group.plays.at(-1)?.id ?? '';
+
 function openPicker() {
-  onTable = gamesOnTheTable();
+  const saved = savedTable();
+  onTable = saved.games;
+  broughtBy = saved.here;
+  // What they said last counts until another game is logged. Then its players are the ones who are here.
+  here = (saved.here.length && saved.last === lastPlay() ? saved.here : [...tonight()]).filter(playerCalled);
   picked = '';
   $('#picker-game').value = '';
   $('#picker-error').textContent = '';
+  if (regulars().length) askWhosHere();
+  else showGamesToPick(); // There's nobody to tick yet.
+}
+
+function askWhosHere() {
+  $('#here-tiles').replaceChildren(...regulars().map(name => tile(name, piece(name), here.includes(same(name)), checked => {
+    here = here.filter(other => other !== same(name));
+    if (checked) here.push(same(name));
+  })));
+  showPart('#here-form', '#here-title');
+}
+
+// Ticks the games of whoever came and unticks those of whoever left. The rest stays as they had it.
+function bringGames() {
+  const gamesFrom = people => people.flatMap(name => ownedGames(group, name)).filter((game, index, all) => all.indexOf(game) === index);
+  const has = (games, game) => games.some(other => same(other) === same(game));
+  const before = gamesFrom(broughtBy);
+  const now = gamesFrom(here);
+  onTable = onTable.filter(game => !has(before, game) || has(now, game));
+  onTable.push(...now.filter(game => !has(before, game) && !has(onTable, game)));
+  broughtBy = here;
+  rememberTable();
+  showGamesToPick();
+}
+
+function skipWhosHere() {
+  here = [];
+  showGamesToPick();
+}
+
+function showGamesToPick() {
+  const brought = here.some(name => ownedGames(group, name).length);
+  $('#picker-words').textContent = brought ? 'These are the games you own between you. Tap to add or take off any.'
+    : here.length ? 'Nobody here has a game to their name yet, so tap the ones you have with you.'
+      : 'Tap the games you have with you and let the die choose.';
+  $('#picker-back').hidden = !regulars().length;
   renderPicker();
   showPart('#picker-form', '#picker-title');
 }
@@ -2397,8 +2437,11 @@ $('#picker-add').addEventListener('click', () => { addToTable(); $('#picker-game
 $('#picker-game').addEventListener('keydown', event => { if (event.key === 'Enter' && addToTable()) event.preventDefault(); });
 $('#picker-form').addEventListener('submit', event => { event.preventDefault(); rollForGame(); });
 $('#picked-again').addEventListener('click', rollForGame);
-$('#picked-back').addEventListener('click', () => { renderPicker(); showPart('#picker-form', '#picker-title'); });
-$('#picked-play').addEventListener('click', () => { $('#picker').close(); startLog(picked); });
+$('#picked-back').addEventListener('click', showGamesToPick);
+$('#picked-play').addEventListener('click', () => { $('#picker').close(); startLog(picked, here); });
+$('#here-form').addEventListener('submit', event => { event.preventDefault(); bringGames(); });
+$('#here-skip').addEventListener('click', skipWhosHere);
+$('#picker-back').addEventListener('click', askWhosHere);
 
 $('#open-recap').addEventListener('click', openRecap);
 $('#recap-close').addEventListener('click', () => $('#recap').close());

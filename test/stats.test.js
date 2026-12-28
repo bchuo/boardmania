@@ -245,3 +245,15 @@ test('people who haven’t played yet are players too, once each, and stay out o
   assert.equal(stats.standings(group.plays).length, 2);
   assert.deepEqual(stats.playersOf({ plays: group.plays, games: [] }).length, 2); // From an older server.
 });
+
+test('an evening lasts until 5 in the morning', () => {
+  const at = (day, hour) => new Date(2026, 1, day, hour, 30);
+  assert.equal(stats.eveningAt(at(27, 20)), '2026-02-27');
+  assert.equal(stats.eveningAt(at(28, 4)), '2026-02-27');
+  assert.equal(stats.eveningAt(at(28, 5)), '2026-02-28');
+  const evening = (date, time) => stats.eveningOf({ changes: [{ play: 'Azul', kind: 'logged', at: time.toISOString() }] }, play('Azul', ['Sam'], 1, { date }));
+  assert.equal(evening('2026-02-28', at(28, 1)), '2026-02-27'); // Logged after midnight.
+  assert.equal(evening('2026-02-28', at(28, 21)), '2026-02-28');
+  assert.equal(evening('2026-02-20', at(28, 1)), '2026-02-20'); // An older game, logged late.
+  assert.equal(stats.eveningOf({}, play('Azul', ['Sam'])), '2026-02-28'); // Nobody knows when it was logged.
+});

@@ -22,6 +22,15 @@ function standings(plays) {
   return [...players.values()].sort((a, b) => b.wins - a.wins || b.plays - a.plays || a.name.localeCompare(b.name));
 }
 
+// Everyone who played, and then the people who haven't yet but were added or own a game. An older server doesn't send any.
+function playersOf(group) {
+  const players = new Map(standings(group.plays).map(player => [same(player.name), player]));
+  for (const { name } of [...(group.players ?? []), ...(group.owners ?? [])]) {
+    if (!players.has(same(name))) players.set(same(name), { name, plays: 0, wins: 0 });
+  }
+  return [...players.values()];
+}
+
 // Every game that was played, most played first.
 function gamesPlayed(plays) {
   const games = new Map();
@@ -53,8 +62,8 @@ function isTagged(group, game, tag) {
 
 // Who owns a game, under the names people use now. An older server doesn't send any.
 function ownersOf(group, game) {
-  const players = new Map(standings(group.plays).map(({ name }) => [same(name), name]));
-  return (group.owners ?? []).filter(entry => entry.game === same(game)).map(({ name }) => players.get(same(name)) || name).sort((a, b) => a.localeCompare(b));
+  const players = new Map(playersOf(group).map(({ name }) => [same(name), name]));
+  return (group.owners ?? []).filter(entry => entry.game === same(game)).map(({ name }) => players.get(same(name))).sort((a, b) => a.localeCompare(b));
 }
 
 // The tags on these games, most used first. Without `games`, that's every game that was played.
@@ -241,10 +250,15 @@ function dealPieces(names, chosen) {
 
 // What each player gave a game, best first, with the names as they're written now.
 function ratingsOf(group, game) {
-  const names = new Map(standings(group.plays).map(({ name }) => [same(name), name]));
+  const names = new Map(playersOf(group).map(({ name }) => [same(name), name]));
   return (group.ratings ?? []).filter(rating => rating.game === same(game) && names.has(rating.player))
     .map(({ player, stars }) => ({ name: names.get(player), stars }))
     .sort((a, b) => b.stars - a.stars || a.name.localeCompare(b.name));
+}
+
+// The games someone owns, under the names people use now.
+function ownedGames(group, name) {
+  return gamesOf(group).map(({ name: game }) => game).filter(game => ownersOf(group, game).some(owner => same(owner) === same(name)));
 }
 
 // Null if nobody has rated it.

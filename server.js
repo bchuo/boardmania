@@ -147,12 +147,13 @@ async function findGroup(db, key) {
 // because that may be the same thing.
 async function readGroup(db, { id, name, canEdit, viewKey }) {
   const plays = await readPlays(db, id);
-  const [games, pieces, ratings, changes, owners] = await db.batch([
+  const [games, pieces, ratings, changes, owners, players] = await db.batch([
     db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
     db.prepare('SELECT player AS name, color, shape FROM pieces WHERE group_id = ? ORDER BY player').bind(id),
     db.prepare('SELECT game, player, stars FROM ratings WHERE group_id = ? ORDER BY game, player').bind(id),
     db.prepare('SELECT play_id AS play, kind, name, at FROM changes WHERE group_id = ? ORDER BY position').bind(id),
     db.prepare('SELECT game, name FROM owners WHERE group_id = ? ORDER BY game, player').bind(id),
+    db.prepare('SELECT name FROM players WHERE group_id = ? ORDER BY position').bind(id),
   ]);
   return {
     name,
@@ -165,6 +166,8 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     ratings: ratings.results,
     changes: changes.results,
     owners: owners.results,
+    // Only the ones someone added. The others are in the plays, or own a game.
+    players: players.results,
   };
 }
 
@@ -182,8 +185,12 @@ const changesOf = (db, groupId, playId) => db.prepare('SELECT play_id AS play, k
 const sameName = (a, b) => a.toLowerCase() === b.toLowerCase();
 const playedIn = (play, name) => play.players.some(player => sameName(player, name));
 
+// Whether someone is in the group: they played, were added to the players, or own a game.
+const isPlayer = async (db, groupId, plays, name) => plays.some(play => playedIn(play, name)) || Boolean(await db.prepare(`SELECT 1 FROM players WHERE group_id = ?1 AND player = ?2
+  UNION ALL SELECT 1 FROM owners WHERE group_id = ?1 AND player = ?2`).bind(groupId, name.toLowerCase()).first());
+
 // Gives a player a new name in every game. If that name is someone else's, the two become one person.
-async function renamePlayer(db, groupId, plays, from, to) {
+async function renamePlayer(db, groupId, plays, from, to, taken) {
   const swap = names => names.map(name => (sameName(name, from) ? to : name));
   const changes = plays.filter(play => playedIn(play, from)).map(({ id, ...details }) => (
     { id, details: { ...details, players: swap(details.players), winners: swap(details.winners) } }
@@ -193,16 +200,16 @@ async function renamePlayer(db, groupId, plays, from, to) {
     FROM json_each(?) AS change WHERE plays.group_id = ? AND plays.id = json_extract(change.value, '$.id')`)
     .bind(JSON.stringify(changes), groupId);
   const changed = db.prepare('UPDATE changes SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase());
-  // What they own moves along too. If both had the same game, the one they become owns it.
-  const owned = [
-    db.prepare('UPDATE OR IGNORE owners SET player = ?, name = ? WHERE group_id = ? AND player = ?').bind(to.toLowerCase(), to, groupId, from.toLowerCase()),
-    ...(sameName(from, to) ? [] : [db.prepare('DELETE FROM owners WHERE group_id = ? AND player = ?').bind(groupId, from.toLowerCase())]),
-  ];
+  // What they own and their place among the players move along too. If both had the same, one is enough.
+  const owned = ['owners', 'players'].flatMap(table => [
+    db.prepare(`UPDATE OR IGNORE ${table} SET player = ?, name = ? WHERE group_id = ? AND player = ?`).bind(to.toLowerCase(), to, groupId, from.toLowerCase()),
+    ...(sameName(from, to) ? [] : [db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(groupId, from.toLowerCase())]),
+  ]);
   if (sameName(from, to)) return db.batch([games, changed, ...owned]);
   // Their piece and ratings move along, unless the person they become already has their own.
   const names = [from.toLowerCase(), to.toLowerCase()];
   // If nobody has that name now, what an earlier player left under it gives way.
-  const clash = plays.some(play => playedIn(play, to)) ? 'IGNORE' : 'REPLACE';
+  const clash = taken ? 'IGNORE' : 'REPLACE';
   await db.batch([games, changed, ...owned, ...['pieces', 'ratings'].flatMap(table => [
     db.prepare(`UPDATE OR ${clash} ${table} SET player = ? WHERE group_id = ? AND player = ?`).bind(names[1], groupId, names[0]),
     db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(groupId, names[0]),
@@ -241,7 +248,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -329,6 +336,23 @@ async function handle(request, db) {
     await renameGame(db, id, plays, from, to);
     return send(200, await readGroup(db, group));
   }
+  // Adds people before they've played. Adding someone again changes nothing.
+  if (method === 'POST' && url.pathname.endsWith('/add-players')) {
+    const body = await readBody(request);
+    const names = Array.isArray(body?.names) ? body.names.map(name => text(name, 40)).filter(Boolean) : [];
+    if (!names.length) return send(400, { error: 'Enter a name.' });
+    if (names.length > 20) return send(400, { error: 'You can add up to 20 people at once.' });
+    await db.batch(names.map(name => db.prepare('INSERT INTO players (group_id, player, name) VALUES (?, ?, ?) ON CONFLICT (group_id, player) DO NOTHING').bind(id, name.toLowerCase(), name)));
+    return send(200, await readGroup(db, group));
+  }
+  // Takes someone who hasn't played off again, with everything that was theirs.
+  if (method === 'POST' && url.pathname.endsWith('/remove-player')) {
+    const name = text((await readBody(request))?.name, 40);
+    if (!name) return send(400, { error: 'Enter a name.' });
+    const played = (await readPlays(db, id)).some(play => playedIn(play, name)); // A friend may just have logged their first game.
+    if (!played) await db.batch(['players', 'owners', 'pieces', 'ratings'].map(table => db.prepare(`DELETE FROM ${table} WHERE group_id = ? AND player = ?`).bind(id, name.toLowerCase())));
+    return send(200, await readGroup(db, group));
+  }
   // Says who owns a game, or doesn't any more. Only what changed is sent, so two friends can do this at once.
   if (method === 'PUT' && url.pathname.endsWith('/owners')) {
     const body = await readBody(request);
@@ -352,10 +376,10 @@ async function handle(request, db) {
     const inRange = (value, count) => Number.isInteger(value) && value >= 0 && value < count;
     if (!player || !inRange(color, 8) || !inRange(shape, 6)) return send(400, { error: 'Invalid request.' });
     const plays = await readPlays(db, id);
-    if (!plays.some(play => playedIn(play, player))) return send(404, { error: 'That player isn’t in this group any more.' });
-    // Someone whose games were all removed doesn't need theirs any more.
+    if (!await isPlayer(db, id, plays, player)) return send(404, { error: 'That player isn’t in this group any more.' });
+    // Someone who isn't in the group any more doesn't need theirs.
     const owner = await db.prepare('SELECT player FROM pieces WHERE group_id = ? AND color = ? AND shape = ?').bind(id, color, shape).first();
-    if (owner && !plays.some(play => playedIn(play, owner.player))) await db.prepare('DELETE FROM pieces WHERE group_id = ? AND player = ?').bind(id, owner.player).run();
+    if (owner && !await isPlayer(db, id, plays, owner.player)) await db.prepare('DELETE FROM pieces WHERE group_id = ? AND player = ?').bind(id, owner.player).run();
     try {
       await db.prepare('INSERT INTO pieces (group_id, player, color, shape) VALUES (?, ?, ?, ?) ON CONFLICT (group_id, player) DO UPDATE SET color = excluded.color, shape = excluded.shape')
         .bind(id, player.toLowerCase(), color, shape).run();
@@ -372,7 +396,7 @@ async function handle(request, db) {
     const { stars } = body ?? {};
     if (!player || !game || !Number.isInteger(stars) || stars < 0 || stars > 5) return send(400, { error: 'Invalid request.' });
     const plays = await readPlays(db, id);
-    if (!plays.some(play => playedIn(play, player))) return send(404, { error: 'That player isn’t in this group any more.' });
+    if (!await isPlayer(db, id, plays, player)) return send(404, { error: 'That player isn’t in this group any more.' });
     if (!plays.some(play => sameName(play.game, game))) return send(404, { error: 'That game isn’t in this group any more.' });
     const key = [id, game.toLowerCase(), player.toLowerCase()];
     // No stars takes a rating back.
@@ -397,15 +421,14 @@ async function handle(request, db) {
     const to = text(body?.to, 40);
     if (!from || !to) return send(400, { error: 'Enter a name.' });
     const plays = await readPlays(db, id);
-    if (!plays.some(play => playedIn(play, from))) return send(404, { error: 'That player isn’t in this group any more.' });
-    // Someone who only owns games is a person too, so joining the two needs a yes.
-    const taken = plays.some(play => playedIn(play, to)) || await db.prepare('SELECT 1 FROM owners WHERE group_id = ? AND player = ?').bind(id, to.toLowerCase()).first();
+    if (!await isPlayer(db, id, plays, from)) return send(404, { error: 'That player isn’t in this group any more.' });
+    const taken = await isPlayer(db, id, plays, to);
     if (!sameName(from, to) && taken) {
       if (body.merge !== true) return send(409, { error: `${to} is already in this group.` });
       const both = plays.find(play => playedIn(play, from) && playedIn(play, to));
       if (both) return send(409, { error: `${from} and ${to} played ${both.game} together, so they can’t be the same person.` });
     }
-    await renamePlayer(db, id, plays, from, to);
+    await renamePlayer(db, id, plays, from, to, taken);
     return send(200, await readGroup(db, group));
   }
   if (method === 'DELETE' && match[2]) {

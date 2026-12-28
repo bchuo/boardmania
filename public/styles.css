@@ -155,7 +155,7 @@ label { display: block; font-weight: 800; }
 
 /* No games yet */
 .empty .nights-side, .empty .race-head { display: none; }
-.empty .race, .empty .more button:not(#open-games, #open-picker) { display: none; }
+.empty .race, .empty .more button:not(#open-players, #open-games, #open-picker) { display: none; }
 .empty .tally { font-size: 20px; line-height: 1.4; }
 .empty-art { display: none; width: 100%; height: auto; margin-top: 30px; }
 .empty .empty-art { display: block; }
@@ -259,6 +259,7 @@ dialog::backdrop { background: #2b1740b3; }
 .play-history { overflow-wrap: anywhere; margin-top: 16px; color: var(--soft); font-size: 15px; }
 .play-history:empty { display: none; }
 #game-owners:empty { display: none; }
+#players-hint, #player-owns { margin-top: 14px; }
 #owner-picker { margin-top: 14px; }
 #no-games { margin-top: 18px; }
 #games { margin-top: 16px; } /* So the stars stay put when a rating makes the page longer. */

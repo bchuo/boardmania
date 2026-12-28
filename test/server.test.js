@@ -343,6 +343,54 @@ test('a game can have several owners, who keep it through a new name', async () 
   assert.deepEqual((await request(await newGroup())).data.owners, []);
 });
 
+test('someone can be a player before they play, and come off again', async () => {
+  const group = await newGroup();
+  const add = (...names) => request(`${group}/add-players`, 'POST', { names });
+  const remove = name => request(`${group}/remove-player`, 'POST', { name });
+  const rename = (from, to, merge) => request(`${group}/rename-player`, 'POST', { from, to, merge });
+  const players = async () => (await request(group)).data.players.map(({ name }) => name);
+  assert.deepEqual(await players(), []);
+  const added = await add(' Sam ', 'Alex');
+  assert.equal(added.status, 200);
+  assert.deepEqual(added.data, (await request(group)).data);
+  assert.deepEqual((await add('SAM', 'Kim')).data.players, [{ name: 'Sam' }, { name: 'Alex' }, { name: 'Kim' }]); // In the order they were added, once each.
+
+  // They can have a piece and rate games like anyone else, and it all follows a new name.
+  await request(`${group}/plays`, 'POST', { game: 'Azul', date: '2026-02-28', players: ['Lee', 'Jo'], winners: ['Lee'] });
+  await request(`${group}/owners`, 'PUT', { game: 'Azul', add: ['Kim', 'Max'] });
+  assert.equal((await request(`${group}/piece`, 'PUT', { name: 'Kim', color: 1, shape: 5 })).status, 200);
+  assert.equal((await request(`${group}/piece`, 'PUT', { name: 'Lee', color: 1, shape: 5 })).status, 409);
+  assert.equal((await request(`${group}/rating`, 'PUT', { name: 'Kim', game: 'Azul', stars: 4 })).status, 200);
+  const renamed = (await rename('Kim', 'Kimberly')).data;
+  assert.deepEqual(renamed.players.at(-1), { name: 'Kimberly' });
+  assert.deepEqual(renamed.pieces, [{ name: 'kimberly', color: 1, shape: 5 }]);
+  assert.deepEqual(renamed.ratings, [{ game: 'azul', player: 'kimberly', stars: 4 }]);
+  assert.deepEqual(renamed.owners, [{ game: 'azul', name: 'Kimberly' }, { game: 'azul', name: 'Max' }]);
+  assert.equal((await rename('Max', 'Maxine')).status, 200); // Someone who only owns a game is a player too.
+
+  // Joining two people needs a yes, whichever of them has played.
+  assert.equal((await rename('Alex', 'Lee')).status, 409);
+  assert.equal((await rename('Jo', 'Sam')).status, 409);
+  assert.equal((await rename('Alex', 'Lee', true)).status, 200);
+  const joined = (await rename('Jo', 'Sam', true)).data;
+  assert.deepEqual(joined.plays[0].players, ['Lee', 'Sam']);
+  assert.deepEqual(joined.players, [{ name: 'Sam' }, { name: 'Lee' }, { name: 'Kimberly' }]);
+  assert.equal((await rename('Alex', 'Ann')).status, 404);
+
+  // Taking someone off clears what was theirs, unless they have played.
+  const { data: gone } = await remove('kimberly');
+  assert.deepEqual(gone.players, [{ name: 'Sam' }, { name: 'Lee' }]);
+  assert.deepEqual([gone.pieces, gone.ratings], [[], []]);
+  assert.deepEqual(gone.owners, [{ game: 'azul', name: 'Maxine' }]);
+  assert.deepEqual((await remove('Sam')).data, gone);
+  assert.deepEqual((await remove('Maxine')).data.owners, []);
+  assert.equal((await rename('Kimberly', 'Kim')).status, 404);
+
+  for (const bad of [{}, { names: [] }, { names: [' ', 7] }, { names: 'Sam' }, { names: Array(21).fill('Sam') }]) assert.equal((await request(`${group}/add-players`, 'POST', bad)).status, 400);
+  for (const bad of [{}, { name: ' ' }]) assert.equal((await request(`${group}/remove-player`, 'POST', bad)).status, 400);
+  assert.deepEqual((await request(await newGroup())).data.players, []);
+});
+
 test('renaming a game updates every play, and everything else about it follows', async () => {
   const group = await newGroup();
   const other = await newGroup();
@@ -575,6 +623,7 @@ test('a view-only link shows everything and changes nothing', async () => {
     ['/tags', 'PUT', { game: 'Azul', tags: ['Tiles'] }], ['/piece', 'PUT', { name: 'Sam', color: 1, shape: 5 }],
     ['/rating', 'PUT', { name: 'Sam', game: 'Azul', stars: 5 }], ['/rename-player', 'POST', { from: 'Sam', to: 'Samuel' }], ['/new-link', 'POST', { key: 'c3'.repeat(24) }],
     ['/add-game', 'POST', { game: 'Root' }], ['/remove-game', 'POST', { game: 'Azul' }], ['/owners', 'PUT', { game: 'Azul', add: ['Sam'] }],
+    ['/add-players', 'POST', { names: ['Kim'] }], ['/remove-player', 'POST', { name: 'Sam' }],
   ]) assert.equal((await request(view + path, method, body)).status, 403, `${method} ${path}`);
   assert.deepEqual((await request(`/api/groups/${made.id}`)).data, full);
 });

@@ -229,3 +229,19 @@ test('a recap only gives awards somebody earned', () => {
   assert.ok(!titles(pairs).includes('Always at the table'));
   assert.ok(titles(pairs.slice(0, 6)).includes('Always at the table'));
 });
+
+test('people who haven’t played yet are players too, once each, and stay out of the standings', () => {
+  const group = {
+    plays: [play('Azul', ['Sam', 'Kim'])],
+    games: [{ name: 'root', tags: [], listed: 'Root' }],
+    players: [{ name: 'Lee' }, { name: 'sam' }],
+    owners: [{ game: 'azul', name: 'LEE' }, { game: 'root', name: 'Lee' }, { game: 'root', name: 'Max' }],
+    ratings: [{ game: 'azul', player: 'lee', stars: 3 }, { game: 'azul', player: 'gone', stars: 5 }],
+  };
+  assert.deepEqual(stats.playersOf(group).map(({ name, plays }) => [name, plays]), [['Sam', 1], ['Kim', 1], ['Lee', 0], ['Max', 0]]);
+  assert.deepEqual(stats.ownersOf(group, 'Azul'), ['Lee']);
+  assert.deepEqual(stats.ownedGames(group, 'lee'), ['Azul', 'Root']);
+  assert.deepEqual(stats.ratingsOf(group, 'Azul'), [{ name: 'Lee', stars: 3 }]);
+  assert.equal(stats.standings(group.plays).length, 2);
+  assert.deepEqual(stats.playersOf({ plays: group.plays, games: [] }).length, 2); // From an older server.
+});

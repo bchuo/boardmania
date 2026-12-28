@@ -222,7 +222,7 @@ function savedName(kind) {
   try { return localStorage.getItem(`boardmania.${kind}.${groupId}`) || iAm[kind]; } catch { return iAm[kind]; } // Private browsing: they'll be asked again next time.
 }
 
-const playerCalled = name => standings(group.plays).find(player => same(player.name) === same(name))?.name || '';
+const playerCalled = name => playersOf(group).find(player => same(player.name) === same(name))?.name || '';
 
 // The player this phone belongs to in this group, or '' if they haven't said or go by another name now.
 const whoAmI = () => playerCalled(savedName('me'));
@@ -292,6 +292,7 @@ const SHAPE_NAMES = ['Pawn', 'Tower', 'House', 'Hourglass', 'Meeple', 'Cat'];
 
 function assignPieces() {
   const names = group.plays.flatMap(play => play.players);
+  names.push(...playersOf(group).filter(({ plays }) => !plays).map(({ name }) => name));
   // Names just added to a game that's still being logged keep a piece each, too.
   if ($('#log').open) names.push(...draft.names);
   pieces = dealPieces([...new Set(names.map(same))], group.pieces ?? []); // An older server doesn't send any.
@@ -493,7 +494,7 @@ function render() {
   renderRace();
   renderNights();
   refreshGames();
-  refreshPlayer();
+  refreshPlayers();
   if ($('#recap').open) renderRecap();
   if ($('#rivals').open) { // Someone may have a new name, or be gone.
     const inGrid = $('#rival-grid').contains(document.activeElement);
@@ -692,7 +693,7 @@ function recentGames() {
 }
 
 // Everyone we know, most games first.
-const regulars = () => standings(group.plays).sort((a, b) => b.plays - a.plays).map(player => player.name);
+const regulars = () => playersOf(group).sort((a, b) => b.plays - a.plays).map(player => player.name);
 
 // Still the same evening? Then it's probably the same people.
 function tonight() {
@@ -965,9 +966,11 @@ function showNote(shown) {
   $('#note-box').hidden = !shown;
 }
 
+// The names in a box, with commas between them. Cutting a long one can leave half an emoji at the end, which wouldn't be stored as it is.
+const namesIn = box => box.value.split(',').map(name => name.trim().slice(0, 40).replace(/[\uD800-\uDBFF]$/, '').trim()).filter(Boolean);
+
 function addPlayers() {
-  // Cutting a long name can leave half an emoji at the end, which wouldn't be stored as it is.
-  const typed = $('#new-player').value.split(',').map(name => name.trim().slice(0, 40).replace(/[\uD800-\uDBFF]$/, '').trim()).filter(Boolean);
+  const typed = namesIn($('#new-player'));
   for (const name of typed) {
     if (!draft.names.some(known => same(known) === same(name))) draft.names.push(name);
     draft.playing.add(same(name));
@@ -1416,7 +1419,7 @@ async function saveTags() {
 function editOwners() {
   const before = ownersOf(group, openGame);
   const names = new Map();
-  for (const name of [...before, ...regulars(), ...(group.owners ?? []).map(owner => owner.name)]) if (!names.has(same(name))) names.set(same(name), name);
+  for (const name of [...before, ...regulars()]) if (!names.has(same(name))) names.set(same(name), name);
   openOwners = { before, chosen: [...before], sent: [] };
   addOpenOwner = fillPicker($('#owner-picker'), openOwners.chosen, [...names.values()], 40);
   release($('#owner-save'));
@@ -1438,52 +1441,123 @@ async function saveOwners() {
 
 // ---------- Players ----------
 
-function showPlayers() {
-  $('#player-list').replaceChildren(...standings(group.plays).sort((a, b) => a.name.localeCompare(b.name)).map(player => {
+function renderPlayers() {
+  const focused = [...$('#player-list').children].findIndex(item => item.contains(document.activeElement));
+  const players = playersOf(group).sort((a, b) => a.name.localeCompare(b.name));
+  $('#players-hint').textContent = players.length ? 'Tap someone to see how they do.' : 'Nobody here yet.';
+  $('#player-list').replaceChildren(...players.map(player => {
     const item = element('li');
     const button = element('button');
     button.type = 'button';
-    button.append(piece(player.name), element('strong', '', player.name), element('span', '', count(player.plays, 'game')));
+    button.append(piece(player.name), element('strong', '', player.name), element('span', '', player.plays ? count(player.plays, 'game') : 'No games yet'));
     button.addEventListener('click', () => showPlayer(player.name));
     item.append(button);
     return item;
   }));
+  $('#player-list').children[focused]?.firstChild.focus();
+}
+
+function showPlayers() {
+  $('#add-person-name').value = '';
+  $('#players-error').textContent = '';
+  release($('#add-person'));
+  renderPlayers();
   showPart('#players-all', '#players-title');
 }
 
+// Puts people on the list before they've played, so they're ready to pick when they do.
+async function addPeople() {
+  const id = groupId;
+  const box = $('#add-person-name');
+  const typed = namesIn(box);
+  if (!typed.length) return box.focus();
+  $('#players-error').textContent = '';
+  const names = [...new Map(typed.map(name => [same(name), name])).values()].filter(name => !playerCalled(name));
+  if (!names.length) {
+    const known = [...new Set(typed.map(playerCalled))];
+    if (known.length === 1) showPlayer(known[0]);
+    else box.value = '';
+    return toast(`You already have ${list(known)}.`);
+  }
+  // Ready for the next one straight away. iPhones only keep the keyboard open during the tap.
+  const before = box.value;
+  box.value = '';
+  box.focus();
+  try {
+    await saveToGroup('add-players', 'POST', { names });
+  } catch (error) {
+    if (!box.value) box.value = before;
+    throw error;
+  }
+  if (!isOpen(id) || !group) return;
+  toast(`${list(names)} ${names.length === 1 ? 'is' : 'are'} on the list.`);
+}
+
+// Only for someone who hasn't played: the others are on the list because of their games.
+async function removePerson() {
+  const id = groupId;
+  const { name } = openPlayer;
+  await saveToGroup('remove-player', 'POST', { name });
+  if (!isOpen(id) || !group) return;
+  const stays = playerCalled(name); // A friend was quicker.
+  if ($('#players').open && !$('#player-page').hidden && openPlayer.name === name) showPlayer(name);
+  toast(stays ? `${name} just played, so they stay.` : `${name} is off the list.`);
+}
+
 function showPlayer(name) {
-  const player = standings(group.plays).find(entry => same(entry.name) === same(name));
-  if (!player) return showPlayers(); // A friend gave them another name.
+  const player = playersOf(group).find(entry => same(entry.name) === same(name));
+  if (!player) return showPlayers(); // A friend gave them another name, or took them off.
   openPlayer = player;
   $('#player-piece').replaceChildren(piece(player.name));
   $('#player-name-title').textContent = player.name;
+  $('#player-page-error').textContent = '';
+  release($('#player-remove'));
   renderPlayerWords(player);
+  renderResults(player);
+  showPart('#player-page', '#player-name-title');
+}
+
+// How they do. There's nothing to show until they've played.
+function renderResults(player) {
+  $('#web').hidden = $('#progress').hidden = !player.plays;
+  $('#player-remove').hidden = player.plays > 0;
+  if (!player.plays) {
+    $('#web-title').hidden = true;
+    return;
+  }
   renderWeb(player.name);
   const theirs = group.plays.filter(play => play.players.some(other => same(other) === same(player.name)));
   const games = gamesPlayed(theirs).map(({ name: game }) => game);
   $('#progress-game').replaceChildren(...games.map(choice));
   $('#progress-game').value = games.find(game => resultsIn(group.plays, player.name, game).length) || games[0]; // Opens on a game with a line to show.
   renderProgress();
-  showPart('#player-page', '#player-name-title');
 }
 
 function renderPlayerWords(player) {
   // The race may be showing less, such as one month or one type of game.
-  $('#player-wins').textContent = `${count(player.wins, 'win')} in ${count(player.plays, 'game')}, all time${$('#game-filter').value ? ' and every game' : $('#tag').value ? ' and every type' : ''}`;
+  $('#player-wins').textContent = !player.plays ? 'No games yet.' : `${count(player.wins, 'win')} in ${count(player.plays, 'game')}, all time${$('#game-filter').value ? ' and every game' : $('#tag').value ? ' and every type' : ''}`;
+  const some = games => list(games.length > 4 ? [...games.slice(0, 3), `${games.length - 3} more`] : games);
   const titles = titlesOf(group.plays, player.name);
   $('#player-titles').hidden = !titles.length;
-  $('#player-titles').textContent = `Champion of ${list(titles.length > 4 ? [...titles.slice(0, 3), `${titles.length - 3} more`] : titles)}`;
+  $('#player-titles').textContent = `Champion of ${some(titles)}`;
+  // Taking them off the list clears this too, so say it where they can.
+  const owned = player.plays ? [] : ownedGames(group, player.name);
+  $('#player-owns').hidden = !owned.length;
+  $('#player-owns').textContent = `Owns ${some(owned)}.${watching() ? '' : ' Taking them off the list clears that too.'}`;
   const { plays, average } = averagePlace(group.plays, player.name);
   $('#player-average').hidden = !plays;
   $('#player-average').textContent = `Average place ${average.toFixed(1)}, from ${count(plays, 'game')}`;
 }
 
-// Keeps the player who's open up to date, unless a friend gave them another name.
-function refreshPlayer() {
-  if (!$('#players').open || $('#player-page').hidden) return;
-  const player = standings(group.plays).find(({ name }) => same(name) === same(openPlayer.name));
+// Keeps the list and the player who's open up to date, unless a friend gave them another name.
+function refreshPlayers() {
+  if (!$('#players').open) return;
+  if (!$('#players-all').hidden) renderPlayers();
+  if ($('#player-page').hidden) return;
+  const player = playersOf(group).find(({ name }) => same(name) === same(openPlayer.name));
   if (!player) return;
   renderPlayerWords(player);
+  if (!player.plays || $('#progress').hidden) return renderResults(player); // Their first game came in, or their last one went.
   renderWeb(player.name);
   renderProgress();
 }
@@ -1686,7 +1760,7 @@ function previewPiece() {
   $('#piece-preview').replaceChildren(drawPiece(newLook, [...openPlayer.name][0].toUpperCase()));
   $('#piece-shapes').className = `piece-choices c${newLook.color}`;
   // Pieces have to stay easy to tell apart, so nobody can take one that's in use.
-  const owner = standings(group.plays).find(({ name }) => same(name) !== same(openPlayer.name) && lookOf(name).color === newLook.color && lookOf(name).shape === newLook.shape);
+  const owner = playersOf(group).find(({ name }) => same(name) !== same(openPlayer.name) && lookOf(name).color === newLook.color && lookOf(name).shape === newLook.shape);
   $('#piece-error').textContent = owner ? `${owner.name} has that one. Try another color or shape.` : '';
   $('#piece-save').hidden = Boolean(owner);
 }
@@ -1712,8 +1786,8 @@ function editPlayer() {
   $('#player-name').value = player.name;
   $('#player-error').textContent = '';
   // Two people in the same game can't be one person, so only offer the others.
-  const met = new Set(group.plays.filter(play => play.players.some(name => same(name) === same(player.name))).flatMap(play => play.players.map(same)));
-  const others = standings(group.plays).filter(other => !met.has(same(other.name))).sort((a, b) => a.name.localeCompare(b.name));
+  const met = new Set([same(player.name), ...group.plays.filter(play => play.players.some(name => same(name) === same(player.name))).flatMap(play => play.players.map(same))]);
+  const others = playersOf(group).filter(other => !met.has(same(other.name))).sort((a, b) => a.name.localeCompare(b.name));
   $('#twins').hidden = !others.length;
   $('#twins-title').textContent = `Is ${player.name} the same person as…`;
   $('#twin-chips').replaceChildren(...others.map(({ name }) => {
@@ -1729,7 +1803,7 @@ function askToMerge(name) {
   twin = name;
   release($('#merge-yes'));
   $('#merge-title').textContent = `Is ${openPlayer.name} really ${name}?`;
-  $('#merge-text').textContent = `${openPlayer.name}’s ${count(openPlayer.plays, 'game')} will move to ${name}. This can’t be undone.`;
+  $('#merge-text').textContent = `${openPlayer.plays ? `${openPlayer.name}’s ${count(openPlayer.plays, 'game')}` : `Everything about ${openPlayer.name}`} will move to ${name}. This can’t be undone.`;
   $('#merge-error').textContent = '';
   showPart('#merge', '#merge-title');
 }
@@ -1739,9 +1813,7 @@ async function savePlayer() {
   const { name } = openPlayer;
   if (!to) throw new Error('Enter a name.');
   if (to === name) return showPlayer(name);
-  // Someone who only owns games is a person too.
-  const people = [...standings(group.plays), ...(group.owners ?? [])];
-  const taken = same(to) !== same(name) && people.find(person => same(person.name) === same(to));
+  const taken = same(to) !== same(name) && playersOf(group).find(person => same(person.name) === same(to));
   if (taken) return askToMerge(taken.name);
   await renamePlayer(name, to, false);
 }
@@ -1752,7 +1824,7 @@ async function renamePlayer(from, to, merge) {
   const player = openPlayer;
   const wasMe = same(signature()) === same(from);
   const stillOpen = () => openPlayer === player && $('#players').open;
-  const known = name => group.plays.some(play => play.players.includes(name));
+  const known = name => group.plays.some(play => play.players.includes(name)) || playersOf(group).some(other => other.name === name);
   let data;
   try {
     data = await request(`/api/groups/${encodeURIComponent(id)}/rename-player`, 'POST', { from, to, merge });
@@ -2239,6 +2311,11 @@ $('#piece-form').addEventListener('submit', event => {
   busy($('#piece-save'), savePiece, problemIn('#piece-error'));
 });
 $('#player-edit').addEventListener('click', editPlayer);
+$('#player-remove').addEventListener('click', event => busy(event.currentTarget, removePerson, problemIn('#player-page-error')));
+$('#add-person-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#add-person'), addPeople, problemIn('#players-error'));
+});
 $('#player-others').addEventListener('click', showPlayers);
 $('#player-back').addEventListener('click', () => showPlayer(openPlayer.name));
 $('#player-form').addEventListener('submit', event => {

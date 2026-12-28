@@ -25,9 +25,35 @@ test('games are counted once whatever their capitals, and tags belong to the gam
   assert.ok(stats.isTagged(group, 'Wingspan', 'Strategy'));
 });
 
+test('games nobody has played yet come last, and count once they are', () => {
+  const group = {
+    plays: [play('Azul', ['Sam', 'Kim'])],
+    games: [{ name: 'azul', tags: [], listed: 'AZUL' }, { name: 'root', tags: ['War'], listed: 'Root' }, { name: 'chess', tags: ['Duel'] }, { name: 'ark nova', tags: [], listed: 'Ark Nova' }],
+  };
+  assert.deepEqual(stats.gamesOf(group).map(({ name, plays }) => [name, plays]), [['Azul', 1], ['Ark Nova', 0], ['Root', 0]]); // Chess only has a tag.
+  assert.deepEqual(stats.matchingGames(group, 'roto'), ['Root']);
+  assert.deepEqual(stats.tagsInUse(group), []); // There's nothing to see for that type yet.
+  assert.deepEqual(stats.tagsInUse(group, stats.gamesOf(group)), ['War']);
+});
+
+test('owners are shown under the names people use now, players or not', () => {
+  const group = {
+    plays: [play('Azul', ['Sam', 'Kim'])], games: [],
+    owners: [{ game: 'azul', name: 'SAM' }, { game: 'azul', name: 'Lee' }, { game: 'root', name: 'Kim' }],
+  };
+  assert.deepEqual(stats.ownersOf(group, 'Azul'), ['Lee', 'Sam']);
+  assert.deepEqual(stats.ownersOf(group, 'Catan'), []);
+  assert.deepEqual(stats.ownersOf({ ...group, owners: undefined }, 'Azul'), []);
+});
+
+test('a misspelled name is told apart from another game', () => {
+  for (const [a, b] of [['Wingspam', 'Wingspan'], ['Azull', 'Azul'], ['ticket-to-ride', 'Ticket to Ride']]) assert.ok(stats.alike(a, b), a);
+  for (const [a, b] of [['Azul', 'Catan'], ['Go', 'Uno'], ['Catan', 'Catan Junior']]) assert.ok(!stats.alike(a, b), a);
+});
+
 test('past games are suggested from part of a name, and through typos', () => {
   const plays = ['Ticket to Ride', 'Wingspan', 'The Crew', 'Orléans', 'Go', 'Azul', 'Catan', '7 Wonders'].map(game => play(game, ['Sam']));
-  const suggest = typed => stats.matchingGames(plays, typed);
+  const suggest = typed => stats.matchingGames({ plays, games: [] }, typed);
   assert.deepEqual(suggest('tick'), ['Ticket to Ride']);
   assert.deepEqual(suggest('ticket-to-ride'), ['Ticket to Ride']);
   assert.deepEqual(suggest('crew'), ['The Crew']);
@@ -41,7 +67,7 @@ test('past games are suggested from part of a name, and through typos', () => {
   assert.notEqual(stats.plain('ガス'), stats.plain('カス')); // Two different words.
   assert.notEqual(stats.plain('Uno+'), stats.plain('Uno'));
   assert.notEqual(stats.plain('♟️'), stats.plain('♠️'));
-  assert.deepEqual(stats.matchingGames([...plays, play('Go Fish', ['Sam']), play('Go Fish', ['Sam']), play('Argo', ['Sam'])], 'go'), ['Go Fish', 'Go', 'Argo']);
+  assert.deepEqual(stats.matchingGames({ plays: [...plays, play('Go Fish', ['Sam']), play('Go Fish', ['Sam']), play('Argo', ['Sam'])], games: [] }, 'go'), ['Go Fish', 'Go', 'Argo']);
 });
 
 test('streaks follow the order games were played, and same-day games the order they were logged', () => {

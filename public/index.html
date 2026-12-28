@@ -319,7 +319,7 @@
     <form id="picker-form" novalidate>
       <h2 id="picker-title" tabindex="-1">Can’t decide?</h2>
       <p>Tap the games you have with you and let the die choose.</p>
-      <div id="picker-chips" class="chips" role="group" aria-labelledby="picker-title"></div>
+      <div id="picker-chips" class="chips" data-kept role="group" aria-labelledby="picker-title"></div>
       <label for="picker-game">Another game</label>
       <div class="add-row"><input id="picker-game" maxlength="80" autocomplete="off" enterkeyhint="done" aria-describedby="picker-error"><button id="picker-add" class="button quiet" type="button">Add</button></div>
       <p id="picker-error" class="error" role="alert"></p>
@@ -387,6 +387,12 @@
       <p id="replace-error" class="error" role="alert"></p>
       <div class="actions"><button id="replace-yes" class="button" type="button">Yes, make a new link</button><button id="replace-no" class="link" type="button">Keep this one</button></div>
     </div>
+  </dialog>
+
+  <dialog id="leave" class="card" aria-labelledby="leave-title">
+    <h2 id="leave-title" tabindex="-1">Leave without saving?</h2>
+    <p>You’ll lose what you just filled in.</p>
+    <div class="actions"><button id="leave-no" class="button" type="button">Keep going</button><button id="leave-yes" class="link" type="button">Leave</button></div>
   </dialog>
 
   <div id="toast" class="toast" role="status"></div>

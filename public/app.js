@@ -128,6 +128,52 @@ function showPart(part, heading) {
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
   $(heading).focus();
+  asSaved.set(dialog, filledIn(dialog));
+}
+
+// ---------- Tapping outside a pop-up ----------
+
+const asSaved = new WeakMap(); // pop-up -> what its form had in it when it opened
+
+// Everything in the form on screen that only counts once it's saved, to tell whether they changed anything.
+function filledIn(dialog) {
+  if (dialog.id === 'log') {
+    const { game, tags, fresh, playing, winners, ending, scores } = draft;
+    return JSON.stringify([$('#game').value.trim() || game, tags, fresh ? [] : [...playing].sort(), [...winners].sort(), ending,
+      [...scores].filter(([, score]) => score).sort(), $('#log-tag').value, $('#new-player').value, $('#note').value, $('#date').value]);
+  }
+  const boxes = [...dialog.querySelectorAll('form :is(input, textarea, [aria-pressed]):not([data-kept] *)')].filter(node => node.offsetParent);
+  return JSON.stringify(boxes.map(node => {
+    if (node.matches('[aria-pressed]')) return node.textContent + node.getAttribute('aria-pressed');
+    return node.matches('[type=radio], [type=checkbox]') ? node.checked : node.value;
+  }));
+}
+
+function unsaved(dialog) {
+  const nameTyped = dialog.id === 'players' && !$('#piece-form').hidden && $('#player-name').value !== openPlayer.name; // It waits behind the piece.
+  return nameTyped || filledIn(dialog) !== (asSaved.get(dialog) ?? '[]');
+}
+
+// Goes back to the screen underneath, but asks first if that would lose something.
+function tapOutside(dialog) {
+  if (!unsaved(dialog)) return dialog.close();
+  if ([...running.keys()].some(button => dialog.contains(button))) return; // It's being saved right now.
+  $('#leave-yes').onclick = () => { $('#leave').close(); dialog.close(); };
+  $('#leave').showModal();
+  $('#leave-title').focus();
+}
+
+// Both ends of the tap have to be outside, so selecting text past the edge doesn't count.
+for (const dialog of document.querySelectorAll('dialog')) {
+  let outside = false;
+  dialog.addEventListener('pointerdown', ({ target, clientX, clientY }) => {
+    const box = dialog.getBoundingClientRect();
+    outside = target === dialog && (clientX < box.left || clientX > box.right || clientY < box.top || clientY > box.bottom);
+  });
+  dialog.addEventListener('click', ({ target }) => {
+    if (outside && target === dialog) tapOutside(dialog);
+    outside = false;
+  });
 }
 
 // The keyboard covers the bottom of the screen without telling the page, so pop-ups move up out of its way.
@@ -259,10 +305,10 @@ function welcomeGuest() {
   if (player) rememberMe(player);
 }
 
-// Asks who they are, then carries on with the answer, or '' if they'd rather not say.
+// Asks who they are, then carries on with the answer, '' if they'd rather not say, or null if they went back.
 // `names` are the players to pick from. `guests` lets them type a name that isn't there.
 function askWhoIAm(then, names = regulars(), guests = false) {
-  let answer = '';
+  let answer = null;
   const choose = (name, guest) => {
     answer = name;
     rememberMe(name, guest);
@@ -283,15 +329,17 @@ function askWhoIAm(then, names = regulars(), guests = false) {
     const known = names.find(name => same(name) === same(typed));
     if (typed) choose(known || typed, !known);
   };
+  $('#me-close').onclick = () => { answer = ''; $('#me').close(); };
   $('#me').onclose = () => then(answer);
   $('#me').showModal();
+  asSaved.set($('#me'), filledIn($('#me')));
 }
 
 // Asks once who is logging. If they'd rather not say, it isn't asked again until the page is reloaded.
 async function sign(names) {
   if (signature() || wontSay) return signature();
   const name = await new Promise(resolve => { askWhoIAm(resolve, names, true); });
-  wontSay = !name;
+  wontSay = name === '';
   return name;
 }
 
@@ -737,6 +785,7 @@ function startLog(game = '') {
     $('#game').value = game;
     afterTyping();
   }
+  asSaved.set($('#log'), filledIn($('#log')));
   // A friend may have renamed someone since this page loaded, so use the latest names if they arrive in time.
   const mine = draft;
   const known = group;
@@ -770,6 +819,7 @@ function startEdit(play) {
     resultBefore: resultOf(play.players, play.winners, play.scores),
   };
   openLog(play.date);
+  asSaved.set($('#log'), filledIn($('#log')));
 }
 
 function openLog(date) {
@@ -1025,7 +1075,7 @@ async function nextStep() {
     const saving = draft;
     const players = chosenPlayers();
     const by = await sign(peopleHere());
-    if (draft !== saving || !$('#log').open) return; // They left while it was asking.
+    if (by === null || draft !== saving || !$('#log').open) return; // They went back, or left while it was asking.
     showSignature();
     const details = {
       game: draft.game,
@@ -2309,6 +2359,8 @@ $('#new-player').addEventListener('keydown', event => {
   if (event.key === 'Enter' && addPlayers()) event.preventDefault(); // Enter adds the name; on an empty box it goes on.
 });
 
+$('#leave-no').addEventListener('click', () => $('#leave').close());
+
 $('#play-close').addEventListener('click', () => $('#play').close());
 $('#play-edit').addEventListener('click', event => busy(event.currentTarget, editPlay, error => { $('#play-error').textContent = error.message; }));
 $('#play-remove').addEventListener('click', () => { askToRemove(true); $('#play-remove-no').focus(); });
@@ -2346,7 +2398,6 @@ $('#add-game-form').addEventListener('submit', event => {
   busy($('#add-game'), addGame, problemIn('#games-error'));
 });
 $('#stars-other').addEventListener('click', () => askWhoIAm(renderStars));
-$('#me-close').addEventListener('click', () => $('#me').close());
 $('#tag-back').addEventListener('click', () => showGame(openGame));
 $('#tag-form').addEventListener('submit', event => {
   event.preventDefault();

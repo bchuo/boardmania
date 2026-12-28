@@ -767,6 +767,7 @@ function startEdit(play) {
     placesBefore: places.map((place, index) => [same(play.players[index]), String(place)]),
     byScores: places.length > 0 && places.join() === placesFromScores(play.players, play.winners, play.scores).join(),
     unplaced: false,
+    resultBefore: resultOf(play.players, play.winners, play.scores),
   };
   openLog(play.date);
 }
@@ -986,6 +987,18 @@ function startOrder() {
 // One score per player, or null for those without one.
 const draftScores = players => players.map(name => (draft.scores.get(same(name)) ? Number(draft.scores.get(same(name))) : null));
 
+// Who won and with what scores, to tell whether an edit changed either.
+const resultOf = (players, winners, scores) => JSON.stringify(players.map((name, index) => [same(name), winners.includes(name), scores[index] ?? null]).sort());
+
+// What's wrong if someone has more points than a winner, or ''. A game saved like that can still get a new note or date.
+function scoreProblem(players) {
+  const winners = players.filter(name => draft.winners.has(same(name)));
+  const scores = draftScores(players);
+  const best = outscored(players, winners, scores);
+  if (!best.length || resultOf(players, winners, scores) === draft.resultBefore) return '';
+  return `${list(best)} ${best.length === 1 ? 'has' : 'have'} the most points. Change who won, or fix the scores.`;
+}
+
 // Everyone's place, [] for no order, or null if only some have a place.
 function draftPlaces(players) {
   const others = runnersUp();
@@ -1050,6 +1063,8 @@ async function nextStep() {
     if (!draft.winners.size && !draft.ending) return logError('Tap who won, or how it ended.');
     const badScore = [...$('#score-rows').querySelectorAll('input')].find(input => !input.validity.valid);
     if (badScore) { logError('Scores need to be numbers.'); badScore.focus(); return; }
+    const problem = scoreProblem(chosenPlayers());
+    if (problem) return logError(problem);
     if (!$('#date').value) return logError('Pick the day you played.');
     const id = groupId;
     const saving = draft;

@@ -92,6 +92,19 @@ test('wins are counted for every type a game has', () => {
   assert.deepEqual(stats.winsByTag(group, 'Alexandria'), []);
 });
 
+test('someone with more points than a winner is noticed', () => {
+  const players = ['Sam', 'Kim', 'Lee'];
+  assert.deepEqual(stats.outscored(players, ['kim'], [10, 30, 20]), []);
+  assert.deepEqual(stats.outscored(players, ['Sam'], [10, 30, 20]), ['Kim']);
+  assert.deepEqual(stats.outscored(players, ['Sam'], [10, 30, 30]), ['Kim', 'Lee']);
+  assert.deepEqual(stats.outscored(players, ['Kim', 'Lee'], [10, 30, 20]), ['Kim']); // A tie needs equal scores.
+  assert.deepEqual(stats.outscored(players, ['Kim'], [30, 30, 20]), []); // Kim won the tiebreaker.
+  assert.deepEqual(stats.outscored(players, ['Sam'], [-5, 0, null]), ['Kim']);
+  assert.deepEqual(stats.outscored(players, ['Sam'], [null, 30, 20]), []);
+  assert.deepEqual(stats.outscored(players, ['Sam'], [null, null, null]), []);
+  assert.deepEqual(stats.outscored(players, [], [10, 30, 20]), []);
+});
+
 test('a finishing order can come from the scores, whichever way they count', () => {
   const players = ['Sam', 'Kim', 'Lee'];
   assert.deepEqual(stats.placesFromScores(players, ['Kim'], [10, 30, 20]), [3, 1, 2]);

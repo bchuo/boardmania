@@ -155,6 +155,15 @@ function rankPlaces(places) {
   return places.map(place => 1 + places.filter(other => other < place).length);
 }
 
+// Who has the most points, if that's more than one of the winners has. Winners without a score aren't checked, and
+// someone can share the top score without winning, because of tiebreakers.
+function outscored(players, winners, scores) {
+  const won = new Set(winners.map(same));
+  const top = Math.max(...scores.filter(score => score !== null));
+  const beaten = players.some((name, index) => won.has(same(name)) && (scores[index] ?? null) !== null && scores[index] < top);
+  return beaten ? players.filter((name, index) => scores[index] === top) : [];
+}
+
 // Works out the finishing order from the scores, if the winners have the best ones. Best can be highest or lowest.
 function placesFromScores(players, winners, scores) {
   const won = new Set(winners.map(same));

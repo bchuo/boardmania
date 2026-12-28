@@ -123,6 +123,7 @@
 
   <dialog id="log" class="log" aria-labelledby="log-title">
     <form id="log-form" novalidate>
+      <div id="log-page">
       <header>
         <button id="log-back" class="icon-button" type="button" aria-label="Back"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 4l-8 8 8 8"/></svg></button>
         <svg id="log-die" class="step-die" viewBox="0 0 48 52" role="img"><rect class="die-side" y="4" width="48" height="48" rx="12"/><rect class="die-face" width="48" height="48" rx="12"/><g class="die-pips"><circle class="odd" cx="24" cy="24" r="5"/><circle class="pair" cx="13" cy="13" r="5"/><circle class="pair" cx="35" cy="35" r="5"/></g></svg>
@@ -157,6 +158,7 @@
         <label for="date">Played on</label>
         <input id="date" type="date" aria-describedby="log-error">
         <p id="log-as" class="log-as"><span></span> <button id="log-as-other" type="button">Not you?</button></p>
+      </div>
       </div>
       <footer>
         <p id="log-error" class="error" role="alert"></p>

@@ -129,20 +129,40 @@ function showPart(part, heading) {
 }
 
 // The keyboard covers the bottom of the screen without telling the page, so logging a game moves up out of its way.
+const keyboardUp = () => Math.abs(visualViewport.scale - 1) < .01 && document.documentElement.clientHeight - visualViewport.height > 120;
+
 function fitKeyboard() {
-  const { height, offsetTop, scale } = visualViewport;
   const log = $('#log');
-  const typing = log.open && Math.abs(scale - 1) < .01 && document.documentElement.clientHeight - height > 120;
-  log.style.setProperty('--seen-top', `${offsetTop}px`);
-  log.style.setProperty('--seen-height', `${height}px`);
+  const typing = log.open && keyboardUp() && document.activeElement.matches('#log input, #log textarea');
+  log.style.setProperty('--seen-top', `${visualViewport.offsetTop}px`);
+  log.style.setProperty('--seen-height', `${visualViewport.height}px`);
   if (log.classList.contains('typing') === typing) return;
   log.classList.toggle('typing', typing);
   if (typing) showTyping();
 }
 
-// Keeps the box they're typing in above the button.
+// Puts the box they're typing in mid-screen, so the ones before and after it show too.
 function showTyping() {
-  if ($('#log').matches('.typing') && document.activeElement.matches('#log input, #log textarea')) document.activeElement.scrollIntoView({ block: 'nearest' });
+  if (!$('#log').matches('.typing')) return;
+  const page = $('#log-page');
+  const box = document.activeElement.getBoundingClientRect();
+  const seen = page.getBoundingClientRect();
+  page.scrollTop += box.top + box.height / 2 - seen.top - seen.height / 2;
+}
+
+// iPhones scroll the page behind a dialog to make room for the keyboard. This puts it back afterwards.
+let pageTop = 0;
+
+function toTop() {
+  pageTop = 0;
+  scrollTo(0, 0);
+}
+
+function putPageBack() {
+  if ($('dialog[open]') || !matchMedia('(hover: none)').matches) return;
+  const top = pageTop;
+  scrollTo(0, top);
+  if (keyboardUp()) visualViewport.addEventListener('resize', () => scrollTo(0, top), { once: true });
 }
 
 // Runs an action once at a time, so a double tap can't log a game twice.
@@ -501,7 +521,7 @@ function enterGroup(id, data) {
   remember();
   render();
   show('group');
-  scrollTo(0, 0);
+  toTop();
 }
 
 async function openGroup(id) {
@@ -807,7 +827,7 @@ function goToStep(step) {
     renderWinnerTiles();
     showSignature();
   }
-  $('#log-form').scrollTop = 0;
+  $('#log-page').scrollTop = 0;
   if (step === 1 && !$('#game-chips').children.length) $('#game').focus();
   else if (step === 2 && !draft.names.length) $('#new-player').focus();
   else $('#log-title').focus();
@@ -1067,7 +1087,7 @@ async function nextStep() {
       return;
     }
     setPlays([...group.plays.filter(entry => entry.id !== play.id), play], changes);
-    scrollTo(0, 0);
+    toTop();
     toast(cheer(play));
   }
 }
@@ -2018,7 +2038,9 @@ $('#open-note').addEventListener('click', () => { showNote(true); $('#note').foc
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
 visualViewport.addEventListener('resize', fitKeyboard);
 visualViewport.addEventListener('scroll', fitKeyboard);
-$('#log').addEventListener('focusin', showTyping);
+for (const kind of ['focusin', 'focusout']) $('#log').addEventListener(kind, () => requestAnimationFrame(() => { fitKeyboard(); if (kind === 'focusin') showTyping(); }));
+document.addEventListener('scroll', () => { if (!$('dialog[open]')) pageTop = scrollY; });
+document.addEventListener('close', putPageBack, true);
 $('#log-close').addEventListener('click', () => $('#log').close());
 // After a save that seemed to fail, show whether the game made it before they log it again.
 $('#log').addEventListener('close', () => { if (draft.unsure) catchUp(); });

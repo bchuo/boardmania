@@ -163,7 +163,8 @@ dialog { border: 0; color: inherit; overscroll-behavior: contain; }
 @media (hover: none) { html:has(dialog[open]) { overflow: hidden; } } /* The page behind stays where it was. */
 dialog::backdrop { background: #2b1740b3; }
 .log { width: 100%; max-width: none; height: 100vh; height: 100dvh; max-height: none; margin: 0; padding: 0; background: var(--violet); color: #fff; }
-.log form { display: flex; flex-direction: column; height: 100%; max-width: 560px; margin: 0 auto; padding: 14px 20px 0; overflow-y: auto; overscroll-behavior: contain; }
+.log form { display: flex; flex-direction: column; height: 100%; max-width: 560px; margin: 0 auto; }
+#log-page { flex: 1; padding: 14px 20px 0; overflow-y: auto; overscroll-behavior: contain; }
 .log :focus-visible { outline-color: var(--table); }
 .log h2:focus, .log legend:focus { outline: 0; }
 .log header { display: flex; align-items: center; justify-content: space-between; }
@@ -204,10 +205,11 @@ dialog::backdrop { background: #2b1740b3; }
 #order legend { scroll-margin-bottom: 170px; }
 .scores label { display: flex; align-items: center; justify-content: space-between; gap: 14px; margin-top: 8px; overflow-wrap: anywhere; }
 .scores input, .scores select { flex: none; width: 120px; color: var(--ink); }
+.scores select { appearance: none; background: var(--paper) url("chevron.svg") no-repeat right 14px center / 14px; }
 .add-row { display: flex; gap: 10px; }
 .add-row input { flex: 1; }
 .log .button.quiet { min-height: 52px; box-shadow: 0 5px 0 var(--violet-dark); }
-.log footer { position: sticky; bottom: 0; margin-top: auto; padding: 14px 0 calc(22px + env(safe-area-inset-bottom)); background: linear-gradient(#5a2bd600, var(--violet) 22%); }
+.log footer { padding: 10px 20px calc(22px + env(safe-area-inset-bottom)); }
 .log footer .button { background: var(--table); box-shadow: 0 5px 0 #c79400; color: var(--ink); }
 .log .error { margin-bottom: 12px; padding: 10px 14px; border-radius: 12px; background: #fff; }
 
@@ -218,7 +220,7 @@ dialog::backdrop { background: #2b1740b3; }
 .close { background: var(--lilac); pointer-events: auto; }
 .close svg { stroke: var(--ink); }
 .card > p, .card h2 + p { margin-top: 8px; }
-.card input { margin-top: 16px; background: #f3eeff; }
+.card input { margin-top: 16px; background-color: #f3eeff; }
 .play-players { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 12px; }
 .play-players button { display: grid; align-content: start; justify-items: center; max-width: min(100%, 170px); padding: 0; border: 0; border-radius: 12px; background: none; font-weight: 800; line-height: 1.2; text-align: center; overflow-wrap: anywhere; }
 .play-players em { color: var(--soft); font-size: 15px; font-style: normal; font-weight: 700; }
@@ -376,12 +378,15 @@ dialog::backdrop { background: #2b1740b3; }
 .toast.on { opacity: 1; visibility: visible; transform: translate(-50%, 0); }
 @media (max-width: 639px) {
   dialog .toast { max-width: calc(100% - 156px); } /* Clear of the X. */
+  html:has(#log[open]) { background: var(--violet); } /* Safari shows what's under the form as the keyboard moves. */
+  html:has(#log[open]) body > main { visibility: hidden; }
   .log::backdrop { background: var(--violet); }
 }
 
 @media (min-width: 640px) {
   .log { width: 520px; height: min(760px, calc(100vh - 40px)); margin: auto; border-radius: 30px; }
-  .log form { padding: 20px 28px 0; }
+  #log-page { padding: 20px 28px 0; }
+  .log footer { padding-inline: 28px; }
 }
 @media (min-width: 900px) {
   .home { display: grid; grid-template-columns: 1fr 1fr; }
@@ -397,8 +402,7 @@ dialog::backdrop { background: #2b1740b3; }
 }
 /* With the keyboard up, logging a game fits in what's left of the screen. */
 .log.typing { top: var(--seen-top); bottom: auto; height: var(--seen-height); margin-block: 0; }
-.typing form { scroll-padding-bottom: 100px; }
-.typing footer { padding: 10px 0 12px; }
+.log.typing footer { padding-block: 8px 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

@@ -310,6 +310,7 @@ test('an evening lasts until 5 in the morning', () => {
   assert.equal(stats.eveningAt(at(27, 20)), '2026-02-27');
   assert.equal(stats.eveningAt(at(28, 4)), '2026-02-27');
   assert.equal(stats.eveningAt(at(28, 5)), '2026-02-28');
+  for (const [day, hour] of [[27, 20], [28, 4]]) assert.equal(stats.eveningEnd(at(day, hour)).getTime(), new Date(2026, 1, 28, 5).getTime());
   const evening = (date, time) => stats.eveningOf({ changes: [{ play: 'Azul', kind: 'logged', at: time.toISOString() }] }, play('Azul', ['Sam'], 1, { date }));
   assert.equal(evening('2026-02-28', at(28, 1)), '2026-02-27'); // Logged after midnight.
   assert.equal(evening('2026-02-28', at(28, 21)), '2026-02-28');

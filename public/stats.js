@@ -18,6 +18,14 @@ function eveningAt(time = new Date()) {
   return localDate(start);
 }
 
+// When this evening is over.
+function eveningEnd(time = new Date()) {
+  const end = new Date(time);
+  if (end.getHours() >= EVENING_ENDS) end.setDate(end.getDate() + 1);
+  end.setHours(EVENING_ENDS, 0, 0, 0);
+  return end;
+}
+
 // Which evening a game belongs to. One that was logged as today's just after midnight is still part of the evening before.
 function eveningOf(group, play) {
   const logged = (group.changes ?? []).find(change => change.play === play.id && change.kind === 'logged');

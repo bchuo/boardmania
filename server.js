@@ -38,8 +38,9 @@ function readPlay(body) {
   const game = text(body?.game, 80);
   const date = text(body?.date, 10);
   const players = names(body?.players);
-  // '' when players compete. 'won' or 'lost' when everyone plays together against the game.
-  const team = body?.team ?? '';
+  // '' when players compete. 'won' or 'lost' when everyone plays together against the game. 'side' when the winners were
+  // a team that beat the others.
+  let team = body?.team ?? '';
   // A page that was opened before ties existed still sends one `winner`.
   let winners = names(body?.winners ?? [body?.winner]);
   // One score per player, in the same order. null means that player has none.
@@ -48,9 +49,11 @@ function readPlay(body) {
 
   const validDate = /^\d{4}-\d{2}-\d{2}$/.test(date) && !Number.isNaN(Date.parse(`${date}T00:00:00Z`)) && new Date(`${date}T00:00:00Z`).toISOString().slice(0, 10) === date;
   check(game && validDate && players.length >= 1 && players.length <= 20 && unique(players), 'Enter a game, a valid date, and 1–20 different players.');
-  check(['', 'won', 'lost'].includes(team), 'Invalid request.');
-  if (team) winners = team === 'won' ? players : [];
+  check(['', 'won', 'lost', 'side'].includes(team), 'Invalid request.');
+  if (team === 'won' || team === 'lost') winners = team === 'won' ? players : [];
   check(unique(winners) && winners.every(name => players.includes(name)), 'Every winner must be one of the players.');
+  check(team !== 'side' || winners.length > 1, 'Tap everyone on the winning team.');
+  if (team === 'side' && winners.length === players.length) team = 'won'; // Nobody was left to beat.
   check(Array.isArray(scores) && (!scores.length || scores.length === players.length) && scores.every(score => score === null || (Number.isFinite(score) && Math.abs(score) <= 1e9)), 'Scores must be numbers, one for each player.');
   if (scores.every(score => score === null)) scores = [];
   return { game, date, players, winners, team, scores, note };

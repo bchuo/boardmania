@@ -153,7 +153,8 @@
       </div>
       <div class="step" data-step="3">
         <div id="winner-tiles" class="tiles" role="group" aria-labelledby="log-title" aria-describedby="tie-hint"></div>
-        <p id="tie-hint" class="tie-hint">A tie? Tap everyone who won.</p>
+        <p id="tie-hint" class="tie-hint"></p>
+        <div id="joint-tiles" class="endings" role="radiogroup" aria-labelledby="tie-hint" hidden></div>
         <div id="ending-tiles" class="endings" role="group" aria-label="Or it ended another way"></div>
         <div class="extras"><button id="open-scores" class="link" type="button">Add scores</button><button id="open-note" class="link" type="button">Add a note</button></div>
         <fieldset id="scores" class="scores" hidden><legend>Scores</legend><p id="places-hint">Fill in everyone’s to see who came 2nd and 3rd.</p><div id="score-rows"></div></fieldset>

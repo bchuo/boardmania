@@ -410,8 +410,9 @@ dialog::backdrop { background: #2b1740b3; }
   .race-side::after, .nights-side::after { display: none; }
   .log-bar { position: sticky; margin-top: 10px; padding: 20px 0 24px; background: linear-gradient(#ffd02e00, var(--table) 20px); }
 }
-/* With the keyboard up, logging a game fits in what's left of the screen. */
+/* With the keyboard up, pop-ups fit in what's left of the screen. */
 .log.typing { top: var(--seen-top); bottom: auto; height: var(--seen-height); margin-block: 0; }
+.card.typing { top: calc(var(--seen-top) + 10px); bottom: auto; max-height: calc(var(--seen-height) - 20px); margin-block: 0; } /* Held at the top, so it grows downwards. */
 .log.typing footer { padding-block: 8px 12px; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }

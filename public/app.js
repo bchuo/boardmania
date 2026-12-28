@@ -130,26 +130,36 @@ function showPart(part, heading) {
   $(heading).focus();
 }
 
-// The keyboard covers the bottom of the screen without telling the page, so logging a game moves up out of its way.
+// The keyboard covers the bottom of the screen without telling the page, so pop-ups move up out of its way.
 const keyboardUp = () => Math.abs(visualViewport.scale - 1) < .01 && document.documentElement.clientHeight - visualViewport.height > 120;
 
 function fitKeyboard() {
-  const log = $('#log');
-  const typing = log.open && keyboardUp() && document.activeElement.matches('#log input, #log textarea');
-  log.style.setProperty('--seen-top', `${visualViewport.offsetTop}px`);
-  log.style.setProperty('--seen-height', `${visualViewport.height}px`);
-  if (log.classList.contains('typing') === typing) return;
-  log.classList.toggle('typing', typing);
-  if (typing) showTyping();
+  const box = document.activeElement;
+  const dialog = keyboardUp() && box.matches('input, textarea') ? box.closest('dialog[open]') : null;
+  for (const other of document.querySelectorAll('dialog.typing')) if (other !== dialog) other.classList.remove('typing');
+  if (!dialog) return;
+  dialog.style.setProperty('--seen-top', `${visualViewport.offsetTop}px`);
+  dialog.style.setProperty('--seen-height', `${visualViewport.height}px`);
+  if (dialog.matches('.typing')) return;
+  dialog.classList.add('typing');
+  showTyping();
 }
 
-// Puts the box they're typing in mid-screen, so the ones before and after it show too.
+// Scrolls to the box they're typing in.
 function showTyping() {
-  if (!$('#log').matches('.typing')) return;
-  const page = $('#log-page');
-  const box = document.activeElement.getBoundingClientRect();
-  const seen = page.getBoundingClientRect();
-  page.scrollTop += box.top + box.height / 2 - seen.top - seen.height / 2;
+  const at = document.activeElement;
+  const dialog = at.closest('dialog.typing');
+  if (!dialog) return;
+  const box = at.getBoundingClientRect();
+  if (dialog.id === 'log') { // Mid-screen, so the boxes before and after it show too.
+    const seen = $('#log-page').getBoundingClientRect();
+    $('#log-page').scrollTop += box.top + box.height / 2 - seen.top - seen.height / 2;
+    return;
+  }
+  // Down to the button that saves it, as long as the box and its label stay clear of the X.
+  const seen = dialog.getBoundingClientRect();
+  const end = (at.closest('form') || at).getBoundingClientRect().bottom + 16;
+  dialog.scrollTop += Math.min(Math.max(end - seen.bottom, 0), box.top - seen.top - 98);
 }
 
 // iPhones scroll the page behind a dialog to make room for the keyboard. This puts it back afterwards.
@@ -2263,7 +2273,7 @@ $('#open-note').addEventListener('click', () => { showNote(true); $('#note').foc
 $('#log-as-other').addEventListener('click', () => askWhoIAm(showSignature, peopleHere(), true));
 visualViewport.addEventListener('resize', fitKeyboard);
 visualViewport.addEventListener('scroll', fitKeyboard);
-for (const kind of ['focusin', 'focusout']) $('#log').addEventListener(kind, () => requestAnimationFrame(() => { fitKeyboard(); if (kind === 'focusin') showTyping(); }));
+for (const kind of ['focusin', 'focusout']) document.addEventListener(kind, () => requestAnimationFrame(() => { fitKeyboard(); if (kind === 'focusin') showTyping(); }));
 document.addEventListener('scroll', () => { if (!$('dialog[open]')) pageTop = scrollY; });
 document.addEventListener('close', putPageBack, true);
 $('#log-close').addEventListener('click', () => $('#log').close());

@@ -497,6 +497,26 @@ function seasonInView() {
   return pastSeasons(group.plays, seasonMonths(), localDate()).find(season => pastKey(season) === $('#period').value) || null;
 }
 
+// The seasons that are over and gave a trophy, latest first.
+const champions = () => (seasonMonths() ? seasonChampions(group.plays, seasonMonths(), localDate()) : []);
+
+// Who has trophies: lower-case name -> the seasons they won. The filters don't change it.
+function trophiesWon() {
+  const won = new Map();
+  for (const season of champions()) for (const name of season.champions) won.set(same(name), [...(won.get(same(name)) || []), season.name]);
+  return won;
+}
+
+function trophyBadge(number) {
+  const badge = element('span', 'trophies');
+  const cup = svg('svg', { viewBox: '0 0 24 24', 'aria-hidden': 'true' });
+  cup.append(svg('use', { href: '#trophy' }));
+  badge.setAttribute('role', 'img');
+  badge.setAttribute('aria-label', count(number, 'season trophy', 'season trophies'));
+  badge.append(cup, number > 1 ? String(number) : '');
+  return badge;
+}
+
 // The menu of dates. With seasons on, this one comes first and earlier ones last.
 function fillPeriods() {
   const months = seasonMonths();
@@ -571,6 +591,7 @@ function renderRace() {
   const spaces = Math.max(5, most);
   const dots = Math.min(spaces, 12);
   const next = new Map();
+  const trophies = trophiesWon();
   $('#custom-period').hidden = $('#period').value !== 'custom';
   const lanes = ranked.map(player => {
     const at = player.wins / spaces;
@@ -581,7 +602,10 @@ function renderRace() {
     open.type = 'button';
     open.addEventListener('click', () => showPlayer(player.name));
     const label = element('span', 'lane-label');
-    label.append(element('strong', '', player.name), element('span', '', `${count(player.wins, 'win')} in ${count(player.plays, 'game')}`));
+    const name = element('span', 'lane-name');
+    name.append(element('strong', '', player.name));
+    if (trophies.has(same(player.name))) name.append(trophyBadge(trophies.get(same(player.name)).length));
+    label.append(name, element('span', '', `${count(player.wins, 'win')} in ${count(player.plays, 'game')}`));
     const marker = piece(player.name, player.wins && player.wins === most ? 'on' : '');
     marker.style.setProperty('--at', before);
     open.append(label);
@@ -724,6 +748,7 @@ function enterGroup(id, data) {
   render();
   show('group');
   toTop();
+  announceSeason();
 }
 
 async function openGroup(id) {
@@ -810,6 +835,7 @@ function editSeasons() {
   release($('#seasons-save'));
   $(`#season-lengths [value='${seasonMonths()}']`).checked = true;
   $('#seasons-error').textContent = '';
+  $('#trophy-rule').textContent = `A trophy takes a season of at least ${TROPHY_GAMES} games. If you change the length, they’re worked out again.`;
   showSeasonNow();
   showPart('#seasons-form', '#seasons-title');
 }
@@ -836,6 +862,33 @@ async function saveSeasons() {
   renderRace();
   $('#seasons').close();
   toast(seasonMonths() ? `The race is on for ${seasonInView().name}.` : 'No more seasons. Every game counts.');
+}
+
+// Shows who won the last season, once on each phone.
+function announceSeason() {
+  const [season] = champions();
+  if (!season || $('dialog[open]')) return;
+  const key = `boardmania.season.${groupId}`;
+  try {
+    if (localStorage.getItem(key) >= season.end) return;
+    localStorage.setItem(key, season.end);
+  } catch { return; } // It can't remember, and would show this every time.
+  const names = season.champions;
+  $('#season-over-pieces').replaceChildren(...names.map(name => piece(name, 'on')));
+  $('#season-over-title').textContent = `${list(names)} won ${season.name}!`;
+  $('#season-over-words').textContent = `${count(season.wins, 'win')}${names.length > 1 ? ' each' : ''} in a season of ${count(season.games, 'game')}. A new race is on.`;
+  $('#season-over-recap').onclick = () => {
+    $('#season-over').close();
+    $('#period').value = pastKey(season);
+    renderRace();
+    openRecap(false);
+    $('#recap').addEventListener('close', () => { // Back to the race that's on now, unless they picked other dates.
+      if ($('#period').value !== pastKey(season)) return;
+      $('#period').value = 'season';
+      renderRace();
+    }, { once: true });
+  };
+  showPart('#season-over-part', '#season-over-title');
 }
 
 // ---------- What type of game it is ----------
@@ -2093,6 +2146,9 @@ function renderPlayerWords(player) {
   // The race may be showing less, such as one month or one type of game.
   $('#player-wins').textContent = !player.plays ? 'No games yet.' : `${count(player.wins, 'win')} in ${count(player.plays, 'game')}, all time${$('#game-filter').value ? ' and every game' : $('#tag').value ? ' and every type' : ''}`;
   const some = games => list(games.length > 4 ? [...games.slice(0, 3), `${games.length - 3} more`] : games);
+  const seasons = trophiesWon().get(same(player.name)) || [];
+  $('#player-seasons').hidden = !seasons.length;
+  $('#player-seasons').textContent = `Won the season: ${list(seasons)}`;
   const titles = titlesOf(group.plays, player.name);
   $('#player-titles').hidden = !titles.length;
   $('#player-titles').textContent = `Champion of ${some(titles)}`;
@@ -2546,12 +2602,13 @@ function fillRecapPeriods(tonight) {
   if (tonight) $('#recap-period').value = 'tonight';
 }
 
-// Opens on tonight if they've played.
-function openRecap() {
+// Opens on tonight if they've played, unless it's about something else.
+function openRecap(tonight = tonightsPlays().length > 0) {
   $('#recap-title').textContent = `${group.name} recap`;
-  fillRecapPeriods(tonightsPlays().length > 0);
+  fillRecapPeriods(tonight);
   $('#recap-share').textContent = navigator.share ? 'Share it' : 'Copy it';
   renderRecap();
+  arrive($('#recap'), '#recap', '#recap-title'); // It can follow the news of who won a season.
   $('#recap').showModal();
   $('#recap-title').focus();
 }
@@ -3028,7 +3085,7 @@ function movePhone(from, to) {
     const mine = myGroups();
     if (mine.some(entry => entry.id === from)) saveMyGroups(mine.filter(entry => entry.id !== to).map(entry => (entry.id === from ? { ...entry, id: to } : entry)));
     if (phoneKeys.has(from)) phoneKeys.set(to, phoneKeys.get(from));
-    for (const kind of ['me', 'guest', 'table', 'phone']) {
+    for (const kind of ['me', 'guest', 'table', 'phone', 'season']) {
       const value = localStorage.getItem(`boardmania.${kind}.${from}`);
       if (value !== null) localStorage.setItem(`boardmania.${kind}.${to}`, value);
       localStorage.removeItem(`boardmania.${kind}.${from}`);
@@ -3287,7 +3344,7 @@ $('#vote-off-yes').addEventListener('click', event => busy(event.currentTarget, 
 $('#result-log').addEventListener('click', logVoted);
 $('#result-again').addEventListener('click', startPicking);
 
-$('#open-recap').addEventListener('click', openRecap);
+$('#open-recap').addEventListener('click', () => openRecap());
 $('#recap-share').addEventListener('click', shareRecap);
 for (const [here, there] of RECAP_PERIOD) $(here).addEventListener('change', () => {
   if (!recapOfTonight()) { // The race doesn't go by the evening.
@@ -3309,7 +3366,9 @@ $('#invite-replace').addEventListener('click', () => {
 $('#replace-no').addEventListener('click', () => showPart('#invite-link-part', '#invite-title'));
 $('#replace-yes').addEventListener('click', event => busy(event.currentTarget, replaceLink, problemIn('#replace-error')));
 
-document.addEventListener('visibilitychange', catchUp);
+$('#season-over-next').addEventListener('click', () => $('#season-over').close());
+
+document.addEventListener('visibilitychange', async () => { if (await catchUp()) announceSeason(); });
 window.addEventListener('online', catchUp);
 setInterval(pollVote, VOTE_SECONDS * 1000);
 setInterval(() => { if (group && drawnOn !== localDate()) render(); }, 60000); // Midnight passed with the page open.

@@ -79,6 +79,21 @@ function pastSeasons(plays, months, today) {
   return [...seasons.values()].filter(({ end }) => end < today).sort((a, b) => b.start.localeCompare(a.start));
 }
 
+// Fewer games than this in a season is too few for a trophy.
+const TROPHY_GAMES = 5;
+
+// Who won each season that's over, latest first: whoever had the most wins, and everyone who tied for that.
+// It's worked out from the games every time, so a trophy moves along when one of them changes.
+function seasonChampions(plays, months, today) {
+  return pastSeasons(plays, months, today).flatMap(season => {
+    const games = plays.filter(({ date }) => date >= season.start && date <= season.end);
+    const ranked = standings(games);
+    const most = ranked[0].wins;
+    if (games.length < TROPHY_GAMES || !most) return [];
+    return [{ ...season, games: games.length, wins: most, champions: ranked.filter(({ wins }) => wins === most).map(({ name }) => name) }];
+  });
+}
+
 // Every game that was played, most played first.
 function gamesPlayed(plays) {
   const games = new Map();

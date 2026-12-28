@@ -63,6 +63,9 @@ label { display: block; font-weight: 800; }
 .side { fill: var(--s); stroke: var(--s); }
 .piece text { fill: var(--t); font: 400 17px/1 var(--title); text-anchor: middle; }
 .crown { fill: #ffc61a; stroke: var(--ink); stroke-width: 2.5; stroke-linejoin: round; }
+.trophy { fill: var(--cup, #ffc61a); stroke: var(--ink); stroke-width: 1.8; stroke-linejoin: round; stroke-linecap: round; }
+.race-side { --cup: #fff; } /* Gold wouldn't show on the yellow table. */
+.trophy.handles { fill: none; }
 .die-face { fill: #fff; }
 .die-side { fill: #c9b8f5; }
 .die-pips { fill: var(--ink); }
@@ -126,6 +129,9 @@ label { display: block; font-weight: 800; }
 .lane-label { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 0 6px; }
 .lane-label strong { font: 400 19px/1.2 var(--title); overflow-wrap: anywhere; }
 .lane-label span { flex: none; font-size: 15px; font-weight: 700; }
+.lane-label .lane-name { display: flex; flex: 0 1 auto; align-items: center; gap: 7px; }
+.trophies { display: inline-flex; flex: none; align-items: center; gap: 2px; }
+.trophies svg { width: 20px; height: 20px; }
 .streak { display: block; padding: 0 6px; font-size: 15px; font-weight: 600; }
 .streak.on { font-weight: 800; }
 .track { display: block; position: relative; height: 50px; margin-top: 9px; border-radius: 25px; background: var(--paper); box-shadow: 0 4px 0 var(--table-dark); }
@@ -411,6 +417,10 @@ dialog::backdrop { background: #2b1740b3; }
 .champion p, .player-titles { overflow-wrap: anywhere; }
 .champion h3 { margin: 0; font: 400 21px/1.15 var(--title); overflow-wrap: anywhere; }
 .champion-rule { margin-top: 6px; color: var(--soft); font-size: 15px; }
+.season-over { text-align: center; }
+.big-trophy { display: block; width: 84px; height: 84px; margin: 4px auto 22px; }
+.card .season-over h2 { margin-top: 12px; padding-right: 0; }
+.season-over p { margin-top: 8px; }
 .player-titles { margin-top: 14px; padding: 10px 14px; border-radius: 14px; background: #fff1b8; font-weight: 800; }
 .game-list .die { width: 30px; height: 52px; padding: 16px 2px 7px; }
 .game-list .die.crowned { padding: 0; }

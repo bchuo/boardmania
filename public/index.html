@@ -27,6 +27,7 @@
       <symbol id="shape-4" viewBox="0 -16 40 70"><use href="#meeple" class="side" y="3"/><use href="#meeple" class="face"/></symbol>
       <symbol id="shape-5" viewBox="0 -16 40 70"><use href="#cat" class="side" y="3"/><use href="#cat" class="face"/></symbol>
       <path id="star" d="M12 1.8l3.1 6.4 7 1-5.1 4.9 1.3 7L12 17.7l-6.3 3.4 1.3-7L1.9 9.2l7-1z"/>
+      <symbol id="trophy" viewBox="0 0 24 24"><path class="trophy handles" d="M6 5H2.5c0 4 1.5 6 5 6M18 5h3.5c0 4-1.5 6-5 6"/><path class="trophy" d="M6 2.5h12V9a6 6 0 0 1-12 0zM10.5 15h3v3h-3zM7 18h10v3.5H7z"/></symbol>
       <symbol id="crown" viewBox="0 -16 40 70"><path class="crown" d="M9 2L6-10l8 5 6-9 6 9 8-5-3 12z"/></symbol>
     </defs>
   </svg>
@@ -208,6 +209,7 @@
     </div>
     <div id="player-page" hidden>
       <div class="player-head"><button id="player-piece" type="button" aria-label="Edit this player"></button><div><h2 id="player-name-title" tabindex="-1"></h2><p id="player-wins"></p><p id="player-average"></p></div></div>
+      <p id="player-seasons" class="player-titles"></p>
       <p id="player-titles" class="player-titles"></p>
       <p id="player-owns"></p>
       <h3 id="web-title">Wins by type of game</h3>
@@ -399,7 +401,7 @@
     <div class="corner"><button id="seasons-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
     <form id="seasons-form" novalidate>
       <h2 id="seasons-title" tabindex="-1">Race in seasons</h2>
-      <p>Everyone starts from zero each season. Past games count for the season they were played in, and none are lost.</p>
+      <p>Everyone starts from zero each season, and the most wins takes a trophy. Past games count too, and none are lost.</p>
       <div id="season-lengths" class="kinds" role="radiogroup" aria-label="How long a season lasts">
         <label><input type="radio" name="season" value="3"><span>3 months</span></label>
         <label><input type="radio" name="season" value="6"><span>6 months</span></label>
@@ -407,9 +409,21 @@
         <label><input type="radio" name="season" value="0"><span>No seasons</span></label>
       </div>
       <p id="season-now" aria-live="polite"></p>
+      <p id="trophy-rule" class="champion-rule"></p>
       <p id="seasons-error" class="error" role="alert"></p>
       <div class="actions"><button id="seasons-save" class="button" type="submit">Save</button></div>
     </form>
+  </dialog>
+
+  <dialog id="season-over" class="card" aria-labelledby="season-over-title">
+    <div class="corner"><button id="season-over-close" class="icon-button close" type="button" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l14 14M19 5L5 19"/></svg></button></div>
+    <div id="season-over-part" class="season-over">
+      <svg class="big-trophy" viewBox="0 0 24 24" aria-hidden="true"><use href="#trophy"/></svg>
+      <div id="season-over-pieces" class="award-pieces"></div>
+      <h2 id="season-over-title" tabindex="-1"></h2>
+      <p id="season-over-words"></p>
+      <div class="actions"><button id="season-over-next" class="button" type="button">On to the next one</button><button id="season-over-recap" class="link" type="button">See the recap</button></div>
+    </div>
   </dialog>
 
   <dialog id="rename-group" class="card" aria-labelledby="rename-group-title">

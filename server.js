@@ -133,7 +133,7 @@ const NO_GROUP = { error: 'We can’t find that group. Its link may have been re
 
 // Finds a group by the key in its link, which either can edit or can only look.
 async function findGroup(db, key) {
-  const group = await db.prepare(`SELECT id, name, view_key AS viewKey, COALESCE(edit_key, id) = ?1 AS canEdit
+  const group = await db.prepare(`SELECT id, name, view_key AS viewKey, season_months AS seasonMonths, COALESCE(edit_key, id) = ?1 AS canEdit
     FROM groups WHERE edit_key = ?1 OR view_key = ?1 OR (id = ?1 AND edit_key IS NULL)`).bind(key).first();
   if (!group) return null;
   if (!group.viewKey) {
@@ -145,7 +145,7 @@ async function findGroup(db, key) {
 
 // Everything the page needs to draw a group. Someone who can only look never gets the key that can edit, or the id,
 // because that may be the same thing.
-async function readGroup(db, { id, name, canEdit, viewKey }) {
+async function readGroup(db, { id, name, canEdit, viewKey, seasonMonths }) {
   const plays = await readPlays(db, id);
   const [games, pieces, ratings, changes, owners, players] = await db.batch([
     db.prepare('SELECT name_key, tags, name FROM games WHERE group_id = ? ORDER BY name_key').bind(id),
@@ -159,6 +159,7 @@ async function readGroup(db, { id, name, canEdit, viewKey }) {
     name,
     canEdit,
     ...(canEdit ? { viewKey } : {}),
+    seasonMonths,
     plays: plays.map(withPlaces),
     // `listed` is how a game that someone added to the list is written. The others are only here for their tags.
     games: games.results.map(row => ({ name: row.name_key, tags: JSON.parse(row.tags), ...(row.name ? { listed: row.name } : {}) })),
@@ -248,7 +249,7 @@ async function handle(request, db) {
     return send(201, { id, ...await readGroup(db, await findGroup(db, id)) });
   }
 
-  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
+  const match = url.pathname.match(/^\/api\/groups\/([a-f0-9]{48})(?:\/rename|\/seasons|\/rename-player|\/tags|\/piece|\/rating|\/new-link|\/add-game|\/remove-game|\/rename-game|\/add-players|\/remove-player|\/owners|\/plays(?:\/([a-f0-9]{24}))?)?$/);
   const group = match && await findGroup(db, match[1]);
   if (!group) return send(404, NO_GROUP);
   if (method !== 'GET' && !group.canEdit) return send(403, { error: 'This link can only look, not change anything.' });
@@ -262,6 +263,13 @@ async function handle(request, db) {
     if (!name) return send(400, { error: 'Enter a group name.' });
     await db.prepare('UPDATE groups SET name = ? WHERE id = ?').bind(name, id).run();
     return send(200, await readGroup(db, { ...group, name }));
+  }
+  // How long the seasons of the race are, or 0 for no seasons. It changes how games are counted, never the games.
+  if (method === 'PUT' && url.pathname.endsWith('/seasons')) {
+    const months = (await readBody(request))?.months;
+    if (![0, 3, 6, 12].includes(months)) return send(400, { error: 'Pick how long a season lasts.' });
+    await db.prepare('UPDATE groups SET season_months = ? WHERE id = ?').bind(months, id).run();
+    return send(200, await readGroup(db, { ...group, seasonMonths: months }));
   }
   if (method === 'POST' && url.pathname.endsWith('/plays')) {
     const body = await readBody(request);

@@ -104,11 +104,14 @@ label { display: block; font-weight: 800; }
 .group-name .icon-button svg { stroke: var(--ink); stroke-width: 2.5; }
 .race-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 22px; }
 .race-head h2 { font-size: 22px; }
+.race-head h2:focus { outline: 0; }
 @media (max-width: 359px) { .race-head h2 { font-size: 19px; } } /* Leaves room for the period next to it. */
 .filters { display: flex; flex-basis: 100%; gap: 8px; }
 .filters:not(:has(select:not([hidden]))) { display: none; }
 .race-head select { width: auto; text-overflow: ellipsis; min-height: 44px; padding: 0 34px 0 14px; appearance: none; border-radius: 13px; background: #ffe58a url("chevron.svg") no-repeat right 12px center / 14px; font-weight: 800; }
 .race-head .filters select { flex: 1 1 0; min-width: 0; }
+#period { max-width: 162px; } /* Stays next to the title with seasons in the menu, which would make it wider. */
+@media (max-width: 359px) { #period { max-width: 136px; padding: 0 26px 0 10px; background-position: right 8px center; } }
 .custom-period { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
 .custom-period input { margin-top: 4px; padding: 0 10px; }
 @media (max-width: 389px) {

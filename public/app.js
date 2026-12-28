@@ -9,6 +9,7 @@ let pieces = new Map(); // lower-case name -> the color and shape they play as
 let positions = new Map(); // lower-case name -> last place on the track, so pieces can move from there
 let wholeRace = false;
 let nightsShown = NIGHTS_AT_A_TIME;
+let periodShown = 'all'; // what the race is counting from
 let draft = null;
 let openPlay = null;
 let openPlayer = null; // the player whose page is open
@@ -364,13 +365,53 @@ function renderGameFilter() {
   fillFilter($('#game-filter'), 'every game', several ? games.filter(game => !$('#tag').value || isTagged(group, game, $('#tag').value)) : []);
 }
 
+// How long this group's seasons are, or 0 if it has none. An older server doesn't say.
+const seasonMonths = () => group.seasonMonths ?? 0;
+
+const pastKey = ({ start }) => `${seasonMonths()}/${start}`; // A season of another length can start on the same day.
+
+// The season that's picked in the menu of dates, or null if it's something else.
+function seasonInView() {
+  if (!seasonMonths()) return null;
+  if ($('#period').value === 'season') return seasonOf(localDate(), seasonMonths());
+  return pastSeasons(group.plays, seasonMonths(), localDate()).find(season => pastKey(season) === $('#period').value) || null;
+}
+
+// The menu of dates. With seasons on, this one comes first and earlier ones last.
+function fillPeriods() {
+  const months = seasonMonths();
+  const past = months ? pastSeasons(group.plays, months, localDate()) : [];
+  const entries = [
+    ...(months ? [['season', 'this season']] : []),
+    ['all', 'all time'],
+    ...(months === 12 ? [] : [['year', 'this year'], ['lastyear', 'last year']]), // Those are seasons already.
+    ['month', 'this month'],
+    ['custom', 'pick dates'],
+  ];
+  const settings = watching() || group.seasonMonths === undefined ? [] : [['settings', 'seasons…']];
+  const drawn = JSON.stringify([entries, past, settings]);
+  const select = $('#period');
+  if (select.dataset.drawn === drawn) return; // Someone may have the menu open.
+  const chosen = select.value;
+  const option = ([value, name]) => Object.assign(element('option', '', name), { value });
+  const earlier = element('optgroup');
+  earlier.label = 'Earlier seasons';
+  earlier.append(...past.map(season => option([pastKey(season), season.name])));
+  select.replaceChildren(...entries.map(option), ...(past.length ? [earlier] : []), ...settings.map(option));
+  select.dataset.drawn = drawn;
+  select.value = chosen;
+  if (!select.value) select.value = entries[0][0]; // It's gone, because the seasons changed.
+}
+
 // The games that count towards the race.
 function playsInView() {
   const period = $('#period').value;
   const from = $('#period-from').value;
   const to = $('#period-to').value;
   const today = localDate();
+  const season = seasonInView();
   return group.plays.filter(inFilter).filter(({ date }) => {
+    if (season) return date <= today && date >= season.start && date <= season.end;
     if (period === 'all') return true;
     if (period === 'custom') return (!from || date >= from) && (!to || date <= to);
     if (period === 'lastyear') return date.startsWith(String(today.slice(0, 4) - 1));
@@ -403,6 +444,7 @@ function track(marker, dots) {
 }
 
 function renderRace() {
+  periodShown = $('#period').value;
   const plays = playsInView();
   const ranked = standings(plays);
   const most = ranked[0]?.wins || 0;
@@ -446,9 +488,10 @@ function renderRace() {
 
   const top = gamesPlayed(plays)[0];
   if (!group.plays.length) $('#tally').textContent = watching() ? 'Nobody’s on the board yet.' : 'Nobody’s on the board yet. Log your first game and the race is on.';
-  else if (!plays.length) $('#tally').textContent = 'No games in this stretch.';
+  else if (!plays.length) $('#tally').textContent = periodShown === 'season' && !filterInWords() ? 'No games this season yet. The next win takes the lead.' : 'No games in this stretch.';
   else if (top.plays === 1 || $('#game-filter').value) $('#tally').textContent = `${count(plays.length, 'game')} played so far.`;
   else $('#tally').textContent = `${count(plays.length, 'game')} played. ${top.name} hits the table most, ${count(top.plays, 'time')} so far.`;
+  if (periodShown === 'season') $('#tally').textContent += ` This season ends ${new Date(`${seasonInView().end}T00:00:00`).toLocaleDateString('en', { month: 'long', day: 'numeric' })}.`;
 }
 
 function summary(play) {
@@ -500,13 +543,17 @@ function render() {
   $('#open-rivals').hidden = standings(group.plays).length < 2;
   document.title = `${group.name} · Boardmania`;
   remember(); // A friend may have changed the group's name.
+  fillPeriods();
   renderTagFilter();
   renderGameFilter();
   renderRace();
   renderNights();
   refreshGames();
   refreshPlayers();
-  if ($('#recap').open) renderRecap();
+  if ($('#recap').open) {
+    fillRecapPeriods();
+    renderRecap();
+  }
   if ($('#rivals').open) { // Someone may have a new name, or be gone.
     const inGrid = $('#rival-grid').contains(document.activeElement);
     showRivals();
@@ -546,7 +593,8 @@ function enterGroup(id, data) {
   positions = new Map();
   wholeRace = false;
   nightsShown = NIGHTS_AT_A_TIME;
-  $('#period').value = 'all';
+  fillPeriods();
+  $('#period').value = seasonMonths() ? 'season' : 'all';
   $('#tag').value = '';
   $('#game-filter').value = '';
   render();
@@ -628,6 +676,42 @@ async function saveToGroup(path, method, body) {
     group = data;
     render();
   } else await catchUp(); // Something else changed meanwhile, so this answer may be too old.
+}
+
+// ---------- Seasons ----------
+
+const chosenMonths = () => Number($('#season-lengths :checked').value);
+
+function editSeasons() {
+  release($('#seasons-save'));
+  $(`#season-lengths [value='${seasonMonths()}']`).checked = true;
+  $('#seasons-error').textContent = '';
+  showSeasonNow();
+  showPart('#seasons-form', '#seasons-title');
+}
+
+function showSeasonNow() {
+  $('#season-now').textContent = chosenMonths() ? `This season would be ${seasonOf(localDate(), chosenMonths()).name}.` : 'The race can count every game you’ve played.';
+}
+
+async function saveSeasons() {
+  const id = groupId;
+  const months = chosenMonths();
+  $('#seasons-error').textContent = '';
+  if (months === seasonMonths()) return $('#seasons').close();
+  try {
+    await saveToGroup('seasons', 'PUT', { months });
+  } catch (error) {
+    // The reply may be all that got lost, so look before saying anything.
+    await catchUp();
+    if (!isOpen(id) || !group) return;
+    if (seasonMonths() !== months) throw error;
+  }
+  if (!isOpen(id) || !group) return;
+  $('#period').value = seasonMonths() ? 'season' : 'all';
+  renderRace();
+  $('#seasons').close();
+  toast(seasonMonths() ? `The race is on for ${seasonInView().name}.` : 'No more seasons. Every game counts.');
 }
 
 // ---------- What type of game it is ----------
@@ -1882,7 +1966,7 @@ function viewInWords() {
   const from = $('#period-from').value;
   const to = $('#period-to').value;
   const dates = [from && `from ${dayName(from)}`, to && `up to ${dayName(to)}`].filter(Boolean).join(' ');
-  const when = ($('#period').value === 'custom' && dates) || ($('#period').value === 'custom' ? 'all time' : $('#period').selectedOptions[0].textContent);
+  const when = ($('#period').value === 'custom' && dates) || ($('#period').value === 'custom' ? 'all time' : seasonInView()?.name || $('#period').selectedOptions[0].textContent);
   const what = $('#game-filter').value || ($('#tag').value && `${$('#tag').value} games`);
   return `${when[0].toUpperCase()}${when.slice(1)}${what ? `, ${what}` : ''}`;
 }
@@ -1983,11 +2067,15 @@ function pickRival(side) {
 // ---------- Recap ----------
 
 // Has the same period as the race, so changing one changes the other.
+function fillRecapPeriods() {
+  $('#recap-period').replaceChildren(...[...$('#period').children].filter(({ value }) => value !== 'settings').map(entry => entry.cloneNode(true)));
+  for (const [here, there] of RECAP_PERIOD) $(here).value = $(there).value;
+}
+
 function openRecap() {
   $('#recap-title').textContent = `${group.name} recap`;
-  $('#recap-period').replaceChildren(...[...$('#period').options].map(option => option.cloneNode(true)));
+  fillRecapPeriods();
   $('#recap-share').textContent = navigator.share ? 'Share it' : 'Copy it';
-  for (const [here, there] of RECAP_PERIOD) $(here).value = $(there).value;
   renderRecap();
   $('#recap').showModal();
   $('#recap-title').focus();
@@ -2273,7 +2361,19 @@ document.addEventListener('click', event => {
 });
 
 $('#oops-retry').addEventListener('click', () => openGroup(groupId));
-$('#period').addEventListener('change', renderRace);
+$('#period').addEventListener('change', () => {
+  if ($('#period').value !== 'settings') return renderRace();
+  $('#period').value = periodShown;
+  $('#period').blur(); // When the pop-up closes, the focus goes back here, and iPhones would open the menu again.
+  editSeasons();
+});
+$('#season-lengths').addEventListener('change', showSeasonNow);
+$('#seasons-close').addEventListener('click', () => $('#seasons').close());
+$('#seasons').addEventListener('close', () => $('#race-title').focus({ preventScroll: true }));
+$('#seasons-form').addEventListener('submit', event => {
+  event.preventDefault();
+  busy($('#seasons-save'), saveSeasons, problemIn('#seasons-error'));
+});
 $('#period-from').addEventListener('change', renderRace);
 $('#period-to').addEventListener('change', renderRace);
 $('#tag').addEventListener('change', () => { renderGameFilter(); renderRace(); renderNights(); });

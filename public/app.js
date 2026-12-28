@@ -1280,13 +1280,13 @@ async function addGame() {
     showGame(known);
     return toast(`You already have ${known}.`);
   }
+  $('#add-game-name').focus(); // Before the wait: iPhones only keep the keyboard open during the tap.
   await saveToGroup('add-game', 'POST', { game: typed });
   if (!isOpen(id) || !group) return;
   toast(`${typed} is on the list.`);
   if (!$('#games').open || $('#games-all').hidden) return; // They went on to something else.
   // Ready for the next one, because a whole shelf may follow.
   if ($('#add-game-name').value.trim() === typed) $('#add-game-name').value = '';
-  $('#add-game-name').focus();
 }
 
 // Only for a game nobody has played: the others are on the list because of their plays.

@@ -303,7 +303,7 @@ test('a game remembers that the lowest score wins', async () => {
   assert.deepEqual(changed.data.games, [{ name: 'golf', tags: ['Outside'], lowestWins: true }]);
 
   // It can be said before the game is played. Once it has been, a friend adding the same game doesn't undo it.
-  const add = lowestWins => request(`${group}/add-game`, 'POST', { game: 'Hearts', lowestWins });
+  const add = lowestWins => request(`${group}/add-game`, 'POST', { game: 'Hearts', owners: ['Sam'], lowestWins });
   await add(true);
   assert.deepEqual((await add(false)).data.games[1], { name: 'hearts', tags: [], listed: 'Hearts', lowestWins: true });
 
@@ -316,7 +316,7 @@ test('a game remembers that the lowest score wins', async () => {
 test('a game can be on the list before it is played, and come off again', async () => {
   const group = await newGroup();
   const azul = { game: 'Azul', date: '2026-02-28', players: ['Alex', 'Sam'], winners: ['Sam'] };
-  const add = game => request(`${group}/add-game`, 'POST', { game });
+  const add = game => request(`${group}/add-game`, 'POST', { game, owners: ['Sam'] });
   const remove = game => request(`${group}/remove-game`, 'POST', { game });
   const added = await add(' Root ');
   assert.equal(added.status, 200);
@@ -364,8 +364,7 @@ test('a game can have several owners, who keep it through a new name', async () 
   assert.deepEqual(await owners(), ['azul: Lee', 'azul: Sam']);
   assert.equal(saved.data.games[0].listed, 'Azul'); // So it stays when its last play is removed.
   assert.equal((await set('Root', ['Alex'])).status, 404); // It isn't on the list.
-  await request(`${group}/add-game`, 'POST', { game: 'Root' });
-  await set('Root', ['Alex']);
+  await request(`${group}/add-game`, 'POST', { game: 'Root', owners: ['Alex'] });
   await set('Azul', ['Alex'], ['LEE']);
   assert.deepEqual(await owners(), ['azul: Alex', 'azul: Sam', 'root: Alex']);
 
@@ -491,7 +490,7 @@ test('renaming a game updates every play, and everything else about it follows',
   assert.equal(capitals.ratings.length + capitals.owners.length, 2);
 
   // A game nobody has played can be renamed, and its new name is then taken.
-  await request(`${group}/add-game`, 'POST', { game: 'Rot' });
+  await request(`${group}/add-game`, 'POST', { game: 'Rot', owners: ['Alex'] });
   assert.ok((await rename('Rot', 'Root')).data.games.some(({ listed }) => listed === 'Root'));
   assert.equal((await rename('Azul', 'root')).status, 409);
 
@@ -544,12 +543,17 @@ test('a game can be added with its types and owners', async () => {
   assert.deepEqual(data.games, [{ name: 'root', tags: ['War', 'Strategy'], listed: 'Root' }]);
   assert.deepEqual(data.owners, [{ game: 'root', name: 'Lee' }, { game: 'root', name: 'Sam' }]);
   assert.deepEqual((await add(root)).data, data); // Sent again after a lost reply.
-  assert.deepEqual((await add({ game: 'root', tags: ['Party'] })).data, data); // A friend was quicker, so their types stay.
+  assert.deepEqual((await add({ ...root, game: 'root', tags: ['Party'] })).data, data); // A friend was quicker, so their types stay.
 
   // Types left behind by a game that was taken off give way to new ones.
   await request(`${group}/remove-game`, 'POST', { game: 'Root' });
-  assert.deepEqual((await add({ game: 'Root', tags: ['Animals'] })).data.games, [{ name: 'root', tags: ['Animals'], listed: 'Root' }]);
+  assert.deepEqual((await add({ ...root, tags: ['Animals'] })).data.games, [{ name: 'root', tags: ['Animals'], listed: 'Root' }]);
 
+  for (const owners of [undefined, [], [' ']]) {
+    const rejected = await add({ game: 'Azul', owners });
+    assert.equal(rejected.status, 400);
+    assert.equal(rejected.data.error, 'Choose or add at least one owner.');
+  }
   for (const bad of [{ tags: 'Party' }, { tags: [...'abcdefghi'] }, { owners: 'Sam' }, { owners: Array(21).fill('Sam') }]) {
     assert.equal((await add({ game: 'Azul', ...bad })).status, 400, JSON.stringify(bad));
   }

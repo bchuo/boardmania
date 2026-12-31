@@ -13,6 +13,20 @@ const play = (game, players, winners = 1, more = {}) => (
   { id: game, game, date: '2026-02-28', players, winners: players.slice(0, winners), team: '', scores: [], places: [], ...more }
 );
 
+test('inventory only shows owned games and keeps their play counts', () => {
+  const group = {
+    plays: [play('Azul', ['Sam']), play('Catan', ['Lee'])],
+    games: [{ name: 'root', listed: 'Root' }, { name: 'chess', listed: 'Chess' }],
+    owners: [{ game: 'catan', name: 'Lee' }, { game: 'root', name: 'Sam' }],
+  };
+  const inventory = () => stats.inventoryGames(group).map(({ name, plays }) => [name, plays]);
+  assert.deepEqual(inventory(), [['Catan', 1], ['Root', 0]]);
+  assert.deepEqual(stats.gamesOf(group).map(({ name }) => name), ['Azul', 'Catan', 'Chess', 'Root']);
+
+  group.owners.push({ game: 'azul', name: 'Sam' }, { game: 'azul', name: 'Lee' }, { game: 'chess', name: 'Lee' });
+  assert.deepEqual(inventory(), [['Azul', 1], ['Catan', 1], ['Chess', 0], ['Root', 0]]);
+});
+
 test('a day falls in one season, whatever its length', () => {
   assert.deepEqual(stats.seasonOf('2026-12-31', 3), { start: '2026-10-01', end: '2026-12-31', name: 'Oct–Dec 2026' });
   assert.deepEqual(stats.seasonOf('2027-01-01', 3), { start: '2027-01-01', end: '2027-03-31', name: 'Jan–Mar 2027' });
@@ -73,6 +87,7 @@ test('games nobody has played yet come last, and count once they are', () => {
     games: [{ name: 'azul', tags: [], listed: 'AZUL' }, { name: 'root', tags: ['War'], listed: 'Root' }, { name: 'chess', tags: ['Duel'] }, { name: 'ark nova', tags: [], listed: 'Ark Nova' }],
   };
   assert.deepEqual(stats.gamesOf(group).map(({ name, plays }) => [name, plays]), [['Azul', 1], ['Ark Nova', 0], ['Root', 0]]); // Chess only has a tag.
+  group.owners = [{ game: 'root', name: 'Sam' }];
   assert.deepEqual(stats.matchingGames(group, 'roto'), ['Root']);
   assert.deepEqual(stats.tagsInUse(group), []); // There's nothing to see for that type yet.
   assert.deepEqual(stats.tagsInUse(group, stats.gamesOf(group)), ['War']);
@@ -93,9 +108,24 @@ test('a misspelled name is told apart from another game', () => {
   for (const [a, b] of [['Azul', 'Catan'], ['Go', 'Uno'], ['Catan', 'Catan Junior']]) assert.ok(!stats.alike(a, b), a);
 });
 
+test('match suggestions use inventory before limiting results and follow owner changes', () => {
+  const group = {
+    plays: ['Root', ...Array.from({ length: 7 }, (_, i) => 'Root ' + i)].map(game => play(game, ['Sam'])),
+    games: [{ name: 'root riverfolk', listed: 'Root Riverfolk' }],
+    owners: [{ game: 'root riverfolk', name: 'Lee' }, { game: 'root', name: 'Sam' }],
+  };
+  assert.deepEqual(stats.recentGames(group), ['Root', 'Root Riverfolk']);
+  assert.deepEqual(stats.matchingGames(group, 'roo'), ['Root', 'Root Riverfolk']);
+  group.owners.pop();
+  assert.deepEqual(stats.recentGames(group), ['Root Riverfolk']);
+  assert.deepEqual(stats.matchingGames(group, 'roo'), ['Root Riverfolk']);
+  assert.equal(stats.gamesOf(group).length, 9);
+});
+
 test('past games are suggested from part of a name, and through typos', () => {
   const plays = ['Ticket to Ride', 'Wingspan', 'The Crew', 'Orléans', 'Go', 'Azul', 'Catan', '7 Wonders'].map(game => play(game, ['Sam']));
-  const suggest = typed => stats.matchingGames({ plays, games: [] }, typed);
+  const owners = [...plays.map(({ game }) => game), 'Go Fish', 'Argo'].map(game => ({ game: game.toLowerCase(), name: 'Sam' }));
+  const suggest = typed => stats.matchingGames({ plays, games: [], owners }, typed);
   assert.deepEqual(suggest('tick'), ['Ticket to Ride']);
   assert.deepEqual(suggest('ticket-to-ride'), ['Ticket to Ride']);
   assert.deepEqual(suggest('crew'), ['The Crew']);
@@ -109,7 +139,7 @@ test('past games are suggested from part of a name, and through typos', () => {
   assert.notEqual(stats.plain('ガス'), stats.plain('カス')); // Two different words.
   assert.notEqual(stats.plain('Uno+'), stats.plain('Uno'));
   assert.notEqual(stats.plain('♟️'), stats.plain('♠️'));
-  assert.deepEqual(stats.matchingGames({ plays: [...plays, play('Go Fish', ['Sam']), play('Go Fish', ['Sam']), play('Argo', ['Sam'])], games: [] }, 'go'), ['Go Fish', 'Go', 'Argo']);
+  assert.deepEqual(stats.matchingGames({ plays: [...plays, play('Go Fish', ['Sam']), play('Go Fish', ['Sam']), play('Argo', ['Sam'])], games: [], owners }, 'go'), ['Go Fish', 'Go', 'Argo']);
 });
 
 test('streaks follow the order games were played, and same-day games the order they were logged', () => {

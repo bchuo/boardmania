@@ -970,14 +970,6 @@ function setPlays(plays, changes = []) {
 
 const logError = message => { $('#log-error').textContent = message; };
 
-// The last ones they played, and then the ones still waiting for a first time.
-function recentGames() {
-  const games = new Map();
-  for (const { game } of [...group.plays].reverse()) if (!games.has(same(game))) games.set(same(game), game);
-  const unplayed = gamesOf(group).filter(({ plays }) => !plays).map(({ name }) => name);
-  return [...games.values(), ...unplayed].slice(0, 6);
-}
-
 // Everyone we know, most games first.
 const regulars = () => playersOf(group).sort((a, b) => b.plays - a.plays).map(player => player.name);
 
@@ -1068,7 +1060,7 @@ function openLog(date) {
   $('#note').value = draft.note;
   showNote(draft.note !== '');
   renderDraftPhotos();
-  const games = recentGames();
+  const games = recentGames(group);
   $('#game-label').textContent = games.length ? 'Something else' : 'Name of the game';
   $('#game-chips').replaceChildren(...games.map(gameChip));
   draft.addTag = fillTagPicker($('#log-tags'), draft.tags);
@@ -1116,8 +1108,8 @@ function afterTyping() {
 const spelling = typed => (!draft.editing && gameCalled(typed)) || typed;
 
 // The group's own name for a game, or '' if it doesn't have it.
-function gameCalled(typed) {
-  const names = gamesOf(group).map(({ name }) => name);
+function gameCalled(typed, games = gamesOf(group)) {
+  const names = games.map(({ name }) => name);
   // The closest match wins, so "Uno!" stays "Uno!" in a group that plays both that and "Uno".
   return names.find(name => same(name) === same(typed)) || names.find(name => plain(name) && plain(name) === plain(typed)) || '';
 }
@@ -1762,7 +1754,7 @@ async function removePlay() {
 function renderGames() {
   const focused = [...$('#game-list').children].findIndex(item => item.contains(document.activeElement));
   const spelled = new Map(standings(group.plays).map(({ name }) => [same(name), name]));
-  const games = gamesOf(group);
+  const games = inventoryGames(group);
   $('#no-games').hidden = games.length > 0;
   $('#game-list').replaceChildren(...games.map(({ name, plays }) => {
     const item = element('li');
@@ -1984,7 +1976,11 @@ function readGameForm() {
 async function addGame(another) {
   const id = groupId;
   const { form, name } = readGameForm();
-  const known = gameCalled(name);
+  if (!form.owners.length) {
+    $('#owner-name').focus();
+    throw new Error('Choose or add at least one owner.');
+  }
+  const known = gameCalled(name, inventoryGames(group));
   if (known) throw new Error(`You already have ${known}.`);
   const box = $('#game-name');
   if (another) box.focus(); // iPhones only keep the keyboard open during the tap.
@@ -1993,7 +1989,7 @@ async function addGame(another) {
   } catch (error) {
     await catchUp(); // The reply may be all that got lost.
     if (!isOpen(id) || !group) return;
-    if (!gamesOf(group).some(game => same(game.name) === same(name))) throw error;
+    if (!inventoryGames(group).some(game => same(game.name) === same(name))) throw error;
   }
   if (!isOpen(id) || !group) return;
   if (isFilling(form)) {

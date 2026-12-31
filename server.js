@@ -544,6 +544,7 @@ async function handle(request, db) {
     if (!game) return send(400, { error: 'Enter the name of a game.' });
     const tags = readTags(body.tags ?? []);
     const { add } = readOwners({ add: body.owners });
+    if (!add.length) return send(400, { error: 'Choose or add at least one owner.' });
     const lowest = body.lowestWins === undefined ? null : readScoring(body.lowestWins);
     // A friend may just have added or logged it. Then the types they gave it stay, and that the lowest score wins if they said so.
     const known = Boolean(await isListed(db, id, game)) || (await readPlays(db, id)).some(play => sameName(play.game, game));

@@ -114,6 +114,26 @@ function gamesOf(group) {
   return [...played, ...unplayed.sort((a, b) => a.name.localeCompare(b.name))];
 }
 
+// Inventory only shows games that someone owns.
+function inventoryGames(group) {
+  const owned = new Set((group.owners ?? []).map(({ game }) => game));
+  return gamesOf(group).filter(({ name }) => owned.has(same(name)));
+}
+
+// Show recently played inventory games first, then fill spare slots with unplayed ones.
+function recentGames(group) {
+  const inventory = inventoryGames(group);
+  const owned = new Set(inventory.map(({ name }) => same(name)));
+  const recent = new Map();
+  for (const { game } of [...group.plays].reverse()) {
+    const key = same(game);
+    if (owned.has(key) && !recent.has(key)) recent.set(key, game);
+    if (recent.size === 6) break;
+  }
+  const unplayed = inventory.filter(({ plays }) => !plays).map(({ name }) => name);
+  return [...recent.values(), ...unplayed].slice(0, 6);
+}
+
 // Each game on the list, with one time it was played, so it can be found again after someone renames it.
 function gamesOnList(group) {
   return gamesOf(group).map(({ name }) => [name, group.plays.find(({ game }) => same(game) === same(name))?.id ?? '']);
@@ -196,7 +216,7 @@ function matchingGames(group, typed) {
   const wanted = plain(typed);
   if (!wanted) return [];
   const allowed = typosAllowed(wanted.length);
-  return gamesOf(group).flatMap(({ name }) => {
+  return inventoryGames(group).flatMap(({ name }) => {
     const known = plain(name);
     if (known.startsWith(wanted)) return [{ name, rank: 0 }];
     if (wanted.length > 1 && known.includes(wanted)) return [{ name, rank: 1 }];
